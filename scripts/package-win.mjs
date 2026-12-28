@@ -165,6 +165,7 @@ async function main() {
     '--packVersion', pkg.version,
     '--packDir', packagedDir,
     '--mainExe', 'Cadence.exe',
+    '--runtime', 'win-x64',
     '--packTitle', 'Cadence',
     '--packAuthors', owner,
     '--icon', path.join(rootDir, 'build', 'icon.ico'),

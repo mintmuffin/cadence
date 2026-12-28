@@ -15,7 +15,6 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -23,18 +22,12 @@ import okhttp3.ConnectionPool;
 import okhttp3.Cookie;
 import okhttp3.CookieJar;
 import okhttp3.Dns;
-import okhttp3.Headers;
 import okhttp3.HttpUrl;
-import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
-import okhttp3.RequestBody;
 import okhttp3.ResponseBody;
-import org.schabi.newpipe.extractor.downloader.Downloader;
-import org.schabi.newpipe.extractor.downloader.Response;
-import org.schabi.newpipe.extractor.exceptions.ReCaptchaException;
 
-public class OkHttpDownloader extends Downloader {
+public class OkHttpDownloader {
     public interface ProgressCallback {
         void onProgress(long received, long total);
     }
@@ -45,7 +38,6 @@ public class OkHttpDownloader extends Downloader {
     private static final long[] RETRY_BACKOFF_MS = { 450L, 1000L };
 
     private static volatile OkHttpDownloader instance;
-    private final OkHttpClient client;
     private final OkHttpClient mediaClient;
 
     private static boolean isRetryableIo(IOException e) {
@@ -103,20 +95,16 @@ public class OkHttpDownloader extends Downloader {
 
         ConnectionPool pool = new ConnectionPool(8, 5, TimeUnit.MINUTES);
 
-        this.client = new OkHttpClient.Builder()
+        this.mediaClient = new OkHttpClient.Builder()
                 .cookieJar(jar)
                 .dns(ipv4FirstDns)
                 .connectionPool(pool)
                 .retryOnConnectionFailure(true)
                 .connectTimeout(25, TimeUnit.SECONDS)
-                .readTimeout(60, TimeUnit.SECONDS)
+                .readTimeout(90, TimeUnit.SECONDS)
                 .writeTimeout(30, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .followSslRedirects(true)
-                .build();
-
-        this.mediaClient = this.client.newBuilder()
-                .readTimeout(90, TimeUnit.SECONDS)
                 .build();
     }
 
@@ -129,71 +117,6 @@ public class OkHttpDownloader extends Downloader {
             }
         }
         return instance;
-    }
-
-    @Override
-    public Response execute(@NonNull org.schabi.newpipe.extractor.downloader.Request req)
-            throws IOException, ReCaptchaException {
-        String method = req.httpMethod() != null ? req.httpMethod().toUpperCase(Locale.ROOT) : "GET";
-        String url = req.url();
-        Map<String, List<String>> headers = req.headers();
-        byte[] data = req.dataToSend();
-
-        Headers.Builder hb = new Headers.Builder();
-        boolean hasUa = false;
-        String contentType = null;
-        if (headers != null) {
-            for (Map.Entry<String, List<String>> entry : headers.entrySet()) {
-                String k = entry.getKey();
-                if ("user-agent".equalsIgnoreCase(k)) hasUa = true;
-                for (String v : entry.getValue()) {
-                    if ("content-type".equalsIgnoreCase(k) && contentType == null) {
-                        contentType = v;
-                    }
-                    hb.add(k, v);
-                }
-            }
-        }
-        if (!hasUa) {
-            hb.add("User-Agent", DEFAULT_UA);
-        }
-
-        RequestBody body = null;
-        if (data != null && ("POST".equals(method) || "PUT".equals(method) || "PATCH".equals(method))) {
-            MediaType mt = contentType != null ? MediaType.parse(contentType) : null;
-            body = RequestBody.create(data, mt);
-        } else if ("POST".equals(method)) {
-            body = RequestBody.create(new byte[0], null);
-        }
-
-        Request okReq = new Request.Builder()
-                .url(url)
-                .headers(hb.build())
-                .method(method, body)
-                .build();
-
-        IOException lastIo = null;
-        for (int attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-            try (okhttp3.Response res = client.newCall(okReq).execute()) {
-                if (res.code() == 429) {
-                    throw new ReCaptchaException("Rate limited (HTTP 429)", url);
-                }
-                String resBody = res.body() != null ? res.body().string() : "";
-                return new Response(
-                        res.code(),
-                        res.message(),
-                        res.headers().toMultimap(),
-                        resBody,
-                        res.request().url().toString()
-                );
-            } catch (IOException e) {
-                lastIo = e;
-                if (attempt >= MAX_RETRIES || !isRetryableIo(e) || !sleepBackoff(attempt)) {
-                    throw e;
-                }
-            }
-        }
-        throw lastIo != null ? lastIo : new IOException("Request failed after retries");
     }
 
     private Request.Builder buildDownloadRequest(String url, @Nullable Map<String, String> extraHeaders) {

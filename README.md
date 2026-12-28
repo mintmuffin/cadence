@@ -18,7 +18,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/mintmuffin/cadence/releases/latest"><strong>Download Latest Release (`v0.1.1`)</strong></a> ·
+    <a href="https://github.com/mintmuffin/cadence/releases/latest"><strong>Download Latest Release (`v0.1.2`)</strong></a> ·
     <a href="#screenshots">Screenshots</a> ·
     <a href="#features">Features</a> ·
     <a href="#optional-models--tools-slim-install">Slim Models</a> ·
@@ -26,7 +26,7 @@
   </p>
 </div>
 
-> **Early Release (`v0.1.1`):** Cadence is actively being built and refined. Windows updates automatically via **Velopack**, and Android checks GitHub Releases for new APKs.
+> **Early Release (`v0.1.2`):** Cadence is actively being built and refined. Windows updates automatically via **Velopack**, and Android checks GitHub Releases for new APKs.
 
 ---
 
@@ -92,12 +92,12 @@
 
 ## Install on Android (Phone APK — `arm64-v8a`)
 
-1. Download **`Cadence-android-v0.1.1.apk`** from the **[Latest Release](https://github.com/mintmuffin/cadence/releases/latest)** and install it on your phone (allow "Install unknown apps" when prompted).
+1. Download **`Cadence-android-v0.1.2.apk`** from the **[Latest Release](https://github.com/mintmuffin/cadence/releases/latest)** and install it on your phone (allow "Install unknown apps" when prompted).
 2. Built with **mobile-optimized native engines** so it stays cool and responsive:
    - **SwiftF0 (132 KB)** native ONNX Runtime Android pitch extraction (always ready offline).
    - **Smart Phase Inversion (`Full − Inst`)** + instant **Mid/Side Center-Cancel DSP** instead of heavy desktop `Kim_Vocal_2.onnx`.
-   - **NewPipeExtractor** primary YouTube search/download with chunked Range fallback and automatic **`youtubedl-android` (`yt-dlp`)** fallback (updatable in Settings).
-   - All **7 lyrics platforms**, offline Japanese kana romaji, thumb-friendly **Tap-to-Sync**, Android **Share menu integration** (share YouTube links or audio files straight into Cadence), haptic feedback, keep-screen-on, headset-unplug auto-pause, and built-in GitHub Releases APK updater.
+   - **`youtubedl-android` (`yt-dlp`)** native YouTube search & audio download engine with **QuickJS EJS**, multi-client fallback ladder, **Stable / Nightly** updater in Settings, and optional **`cookies.txt`** import.
+   - All **7 lyrics platforms** (with synced **translations**), built-in **Kuromoji IPADIC** kanji romanization + **Korean Hangul** Revised Romanization, thumb-friendly **Tap-to-Sync**, Android **Share menu integration** (share YouTube links or audio files straight into Cadence), haptic feedback, keep-screen-on, headset-unplug & **AudioFocus** auto-pause, and built-in GitHub Releases APK updater.
    - Tip: Use **wired headphones** and run **Beep Sync** (or pick the Wired / Speaker / BT latency presets) in the Mic Wizard for tight scoring alignment.
 
 ---
@@ -115,13 +115,22 @@
   - **Karaoke File Imports:** **UltraStar `.txt`** and **Karaoke MIDI (`.kar` / `.mid`)** with embedded syllables & golden notes, plus local YIN fallback.
   - **Synth Melody Guide** (Exact Curve or Clean Notes) to audition target phrasing.
 - **Auto Search & All 7 Lyrics Platforms**
-  - One-click YouTube Full/Instrumental search & audio import (`yt-dlp` on Windows; **NewPipeExtractor + `youtubedl-android`** on Android).
-  - Parallel lyrics search across **LyricsPlus**, **Apple Music**, **lrc.red**, **Zarz-LRC**, **BetterLyrics**, **NetEase Cloud Music**, and **LRCLIB**.
-  - Local `.lrc` / `.elrc` / `.ttml` / `.srt` import, global timing offset, `.lrc` export, **Tap-to-Sync** (keyboard Spacebar or mobile thumb button), and offline Japanese romaji (Singable or Macron style).
+  - One-click YouTube Full/Instrumental search & audio import (`yt-dlp` on Windows; **`youtubedl-android` (`yt-dlp` with QuickJS EJS)** on Android with Stable/Nightly updates & optional `cookies.txt`).
+  - Parallel lyrics search across **LyricsPlus**, **Apple Music**, **lrc.red**, **Zarz-LRC**, **BetterLyrics**, **NetEase Cloud Music**, and **LRCLIB**, including **lyric translations** (`tlyric` timestamp matching + `Trans` toggle).
+  - Local `.lrc` / `.elrc` / `.ttml` / `.srt` import, global timing offset, `.lrc` export, **Tap-to-Sync** (keyboard Spacebar or mobile thumb button), built-in **Kuromoji IPADIC** Japanese kanji-to-romaji (Singable or Macron style) on both Windows & Android, and **Korean Hangul** Revised Romanization.
 - **Vocal Learning Studio & 100% Local Library**
   - Mic setup wizard with noise gate, gain, monitoring, and Beep Sync latency calibration.
-  - 60 fps scrolling **Pitch Ribbon** with octave-fold scoring, cent deviation (`-18¢`), key shift (`−6` to `+6`), pitch-preserving speed, A-B looping, take recording, line-by-line accuracy heatmap, and vocal range finder.
-  - Your audio library, lyrics, takes, and settings stay strictly on your device.
+  - 60 fps scrolling **Pitch Ribbon** with **3·2·1 pre-song / post-gap countdown**, **combo streak glow** on golden & in-tune notes, octave-fold scoring, cent deviation (`-18¢`), key shift (`−6` to `+6`), pitch-preserving speed, A-B looping, take recording, line-by-line accuracy heatmap, and vocal range finder.
+  - **Playlists / Setlists**, sorting (`Recent`, `Best Score`, `A–Z`, `Most Sung`), **Up Next queue** auto-advance, **per-song stats & score trend sparkline**, **`.cadence` backup & restore** (non-destructive merge), **Android AudioFocus auto-pause**, and **Windows keyboard shortcuts** (`Space`, `←/→`, `J/K`, `L`, `M`, `R`, `?`).
+  - Your audio library, lyrics, playlists, takes, and settings stay strictly on your device.
+
+### What's New in `v0.1.2`
+
+- **Built-in Kuromoji IPADIC** kanji romanization on Android + **Korean Hangul** Revised Romanization across Windows & Android (including mixed JP+KO lines).
+- **Android YouTube Engine**: `youtubedl-android` (`yt-dlp` with QuickJS EJS) as the sole engine with multi-client fallback, **Stable / Nightly** channel updater, real binary size & version display, and optional **`cookies.txt`** import/clear.
+- **Lyric Translations**: NetEase `tlyric` nearest-timestamp matching, `TRANS` candidate badges, preview lines, and Stage `Trans` toggle.
+- **Playlists, Queue, Stats & Backups**: setlist chips, song sorting, Up Next auto-advance, **Song Stats** modal with SVG score sparkline & take sharing/deletion, and **`.cadence` backup/restore**.
+- **Stage Polish & Shortcuts**: **3·2·1 countdown** pill, **combo / golden-note glow** effects, **Android AudioFocus** auto-pause, compact landscape phone Stage layout, and **Windows keyboard shortcuts** (`?` overlay).
 
 ---
 
@@ -135,7 +144,7 @@ To keep installers and auto-updates lightweight, Cadence bundles **SwiftF0** (13
 | **FCPE Pitch Model** (`fcpe.onnx`) | ~41.6 MB | Windows (optional) | Studio singing-voice pitch tracking in dense mixes | SHA-256 verified |
 | **Kim_Vocal_2** (`Kim_Vocal_2.onnx`) | ~63.7 MB | Windows (optional) | Neural vocal stem separation & hybrid cleanup | SHA-256 verified |
 | **yt-dlp** (`yt-dlp.exe`) | ~22.6 MB | Windows (optional) | Auto Search & YouTube audio downloads | Official `yt-dlp/yt-dlp` release, updatable in-app |
-| **NewPipeExtractor + `youtubedl-android`** | Built in | Android | Native YouTube search/download with `yt-dlp` fallback | Bundled in APK, `yt-dlp` updatable in-app |
+| **`youtubedl-android` (`yt-dlp`)** | Built in | Android | YouTube search & audio downloads (QuickJS EJS + optional `cookies.txt`) | Bundled in APK, Stable/Nightly updatable in-app |
 
 ---
 
@@ -170,8 +179,8 @@ npm start
 - **Material Color Utilities** (`@material/material-color-utilities`)
 - **Velopack** for Windows installation & delta auto-updates
 - **ONNX Runtime** (`onnxruntime-node` & `onnxruntime-android`), **SwiftF0**, **FCPE**, and **UVR Kim_Vocal_2**
-- **Kuromoji** offline Japanese morphological tokenizer
-- **NewPipeExtractor**, **`youtubedl-android`**, **`yt-dlp`**, & lyrics backends (**LyricsPlus**, **LRCLIB**, **lrc.red**, **Zarz-LRC**, **BetterLyrics**, **NetEase**, **Apple Music**)
+- **Kuromoji IPADIC** offline Japanese morphological tokenizer (Windows & Android)
+- **`youtubedl-android`**, **`yt-dlp`** (with QuickJS EJS), & lyrics backends (**LyricsPlus**, **LRCLIB**, **lrc.red**, **Zarz-LRC**, **BetterLyrics**, **NetEase**, **Apple Music**)
 
 ---
 

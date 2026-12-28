@@ -465,8 +465,8 @@ function createCapacitorCadenceAPI(): CadenceAPI {
       },
       {
         id: 'ytdlp',
-        label: 'YouTube Engine (NewPipe + yt-dlp)',
-        description: 'Built into Android APK. Fast native NewPipe search/download with automatic yt-dlp fallback.',
+        label: 'yt-dlp Engine (youtubedl-android)',
+        description: 'Built into Android APK for YouTube search & audio downloads. Switch to Nightly in Settings if YouTube changes.',
         requiredFor: 'Auto Search & YouTube audio imports',
         installed: true,
         source: 'bundled',

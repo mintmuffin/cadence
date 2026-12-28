@@ -5,34 +5,24 @@ import android.content.Context;
 import android.util.Log;
 import com.yausername.youtubedl_android.YoutubeDL;
 import com.yausername.youtubedl_android.YoutubeDLException;
-import java.util.Locale;
-import org.schabi.newpipe.extractor.NewPipe;
-import org.schabi.newpipe.extractor.localization.ContentCountry;
-import org.schabi.newpipe.extractor.localization.Localization;
 
 public class CadenceApp extends Application {
     private static final String TAG = "CadenceApp";
     private static volatile boolean ytDlpInitialized = false;
-    private static volatile Throwable newPipeInitError = null;
 
     @Override
     public void onCreate() {
         super.onCreate();
-        try {
-            Locale locale = Locale.getDefault();
-            Localization loc = Localization.fromLocale(locale != null ? locale : Locale.US);
-            String country = (locale != null && locale.getCountry() != null && locale.getCountry().length() == 2)
-                    ? locale.getCountry() : "US";
-            NewPipe.init(OkHttpDownloader.getInstance(), loc, new ContentCountry(country));
-            newPipeInitError = null;
-        } catch (Throwable t) {
-            newPipeInitError = t;
-            Log.e(TAG, "Failed to initialize NewPipeExtractor", t);
-        }
-    }
-
-    public static Throwable getNewPipeInitError() {
-        return newPipeInitError;
+        // Warm up youtubedl-android off the main thread to cut first-search cold-start latency.
+        Thread warmup = new Thread(() -> {
+            try {
+                ensureYoutubeDL(CadenceApp.this);
+            } catch (Throwable t) {
+                Log.w(TAG, "Background yt-dlp warmup skipped: " + describeThrowable(t));
+            }
+        }, "cadence-ytdlp-warmup");
+        warmup.setDaemon(true);
+        warmup.start();
     }
 
     public static String describeThrowable(Throwable t) {

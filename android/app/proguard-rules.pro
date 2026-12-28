@@ -6,31 +6,13 @@
     @com.getcapacitor.PluginMethod <methods>;
 }
 
-# Java serialization used by NewPipeExtractor / dependencies
+# Java serialization
 -keepclassmembers class * implements java.io.Serializable {
     static final long serialVersionUID;
     !static !transient <fields>;
     private void writeObject(java.io.ObjectOutputStream);
     private void readObject(java.io.ObjectInputStream);
 }
-
-# NewPipeExtractor v0.27.1 + Rhino + nanojson + jsoup + protobuf
--keep class org.schabi.newpipe.extractor.** { *; }
--keep class org.mozilla.javascript.** { *; }
--keep class org.mozilla.javascript.engine.** { *; }
--keep class org.mozilla.classfile.ClassFileWriter
--keep class com.grack.nanojson.** { *; }
--keep class org.jsoup.** { *; }
--keep class com.google.protobuf.** { *; }
--keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite { <fields>; }
--dontwarn org.mozilla.javascript.tools.**
--dontwarn java.beans.**
--dontwarn jdk.dynalink.**
--dontwarn javax.script.**
--dontwarn java.lang.management.**
--dontwarn com.grack.nanojson.**
--dontwarn org.jsoup.**
--dontwarn com.google.protobuf.**
 
 # youtubedl-android 0.18.1 (CRITICAL: commons-compress ExtraFieldUtils reflection!)
 -keep class com.yausername.youtubedl_android.** { *; }

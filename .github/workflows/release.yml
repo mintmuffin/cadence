@@ -49,11 +49,16 @@ jobs:
           CADENCE_SKIP_BUILD: "1"
         run: node scripts/package-win.mjs
 
-      - name: Publish GitHub Release
+      - name: Publish or update GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "${{ github.ref_name }}"
           $files = Get-ChildItem -Path "release/velopack" -File | ForEach-Object { $_.FullName }
-          gh release create $tag @files --generate-notes --title "Cadence $tag" --latest
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @files --clobber
+          } else {
+            gh release create $tag @files --generate-notes --title "Cadence $tag" --latest
+          }

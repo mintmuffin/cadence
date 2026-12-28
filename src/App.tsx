@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AppSettings, LineScore, LyricDoc, PracticeSession, SongRecord, UpdaterStatus } from './types';
+import { AppSettings, LineScore, LyricDoc, Playlist, PracticeSession, SongRecord, UpdaterStatus } from './types';
 import { Download, RotateCcw, Sparkles, X } from 'lucide-react';
 import { TitleBar } from './components/TitleBar';
 import { SidebarRail, NavTab } from './components/SidebarRail';
@@ -15,13 +15,15 @@ import { AutoSearchModal } from './components/AutoSearchModal';
 import { SyncLabModal } from './components/SyncLabModal';
 import { MicWizardModal } from './components/MicWizardModal';
 import { ReportModal } from './components/ReportModal';
+import { SongStatsModal } from './components/SongStatsModal';
+import { ShortcutsModal } from './components/ShortcutsModal';
 import { LiveTrailPoint } from './components/PitchRibbon';
 import { audioEngine } from './audio/audioEngine';
 import { DEMO_SONG_ID, getDemoSongRecord, renderDemoBuffers } from './audio/demoTrack';
 import { extractMelodyFromAcapella } from './audio/yin';
 import { alignNotesToLyrics } from './audio/alignNotesToLyrics';
 import { applyPaletteToRoot, buildM3EPalette, extractSeedColorFromImage } from './theme/m3eTheme';
-import { getTargetMidiAtTime, signedCentError, uid } from './utils/music';
+import { findActiveLineIndex, getTargetMidiAtTime, signedCentError, uid } from './utils/music';
 import {
   cadenceConsumePendingShare,
   cadenceCopyContentUriToImport,
@@ -48,6 +50,9 @@ export const App: React.FC = () => {
   const [themeKey, setThemeKey] = useState('dark-balanced');
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [songs, setSongs] = useState<SongRecord[]>([]);
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [sessions, setSessions] = useState<PracticeSession[]>([]);
+  const [queueIds, setQueueIds] = useState<string[]>([]);
   const [activeSongId, setActiveSongId] = useState<string>(DEMO_SONG_ID);
 
   // Modals
@@ -58,6 +63,8 @@ export const App: React.FC = () => {
   const [showAutoSearch, setShowAutoSearch] = useState(false);
   const [lyricsModalSong, setLyricsModalSong] = useState<SongRecord | null>(null);
   const [syncLabSong, setSyncLabSong] = useState<SongRecord | null>(null);
+  const [statsModalSong, setStatsModalSong] = useState<SongRecord | null>(null);
+  const [showShortcuts, setShowShortcuts] = useState(false);
   const [audioReloadTick, setAudioReloadTick] = useState(0);
   const [upgradingPitch, setUpgradingPitch] = useState(false);
   const [showMicWizard, setShowMicWizard] = useState(false);
@@ -87,8 +94,13 @@ export const App: React.FC = () => {
   const [liveCentError, setLiveCentError] = useState<number | null>(null);
   const [liveTrail, setLiveTrail] = useState<LiveTrailPoint[]>([]);
   const [liveScore, setLiveScore] = useState(0);
+  const [liveStreak, setLiveStreak] = useState(0);
 
   const activeSongRef = useRef<SongRecord | null>(null);
+  const songsRef = useRef<SongRecord[]>([]);
+  const queueIdsRef = useRef<string[]>([]);
+  const pendingAutoPlayRef = useRef(false);
+  const reRomanizedKeysRef = useRef<Set<string>>(new Set());
   const settingsRef = useRef<AppSettings | null>(null);
   const transposeRef = useRef(0);
   const tabRef = useRef<NavTab>('stage');
@@ -96,12 +108,38 @@ export const App: React.FC = () => {
   const syncLabOpenRef = useRef(false);
   const samplesRef = useRef<SampleAcc[]>([]);
   const inTuneCountRef = useRef(0);
+  const streakRef = useRef(0);
+  const missCountRef = useRef(0);
+  const lastStreakTickMsRef = useRef(0);
   const liveTrailRef = useRef<LiveTrailPoint[]>([]);
   const lastPitchUiEmitRef = useRef(0);
   const lastRecordingPathRef = useRef<string | undefined>(undefined);
+  const shortcutHandlersRef = useRef<{
+    togglePlay: () => void;
+    seekDelta: (sec: number) => void;
+    transposeDelta: (semi: number) => void;
+    loopActiveLine: () => void;
+    toggleMic: () => void;
+    toggleRecord: () => void;
+    toggleShortcuts: () => void;
+    isBlocked: () => boolean;
+    closeOverlays: () => boolean;
+  }>({
+    togglePlay: () => {},
+    seekDelta: () => {},
+    transposeDelta: () => {},
+    loopActiveLine: () => {},
+    toggleMic: () => {},
+    toggleRecord: () => {},
+    toggleShortcuts: () => {},
+    isBlocked: () => false,
+    closeOverlays: () => false,
+  });
 
   const activeSong = songs.find((s) => s.id === activeSongId) || songs[0] || null;
   activeSongRef.current = activeSong;
+  songsRef.current = songs;
+  queueIdsRef.current = queueIds;
   settingsRef.current = settings;
   transposeRef.current = transpose;
   tabRef.current = tab;
@@ -113,14 +151,18 @@ export const App: React.FC = () => {
     setVisitedTabs((prev) => (prev[next] ? prev : { ...prev, [next]: true }));
   }, []);
 
-  // Initial load: settings + library + built-in demo song
+  // Initial load: settings + library + playlists + sessions + built-in demo song
   useEffect(() => {
     const boot = async () => {
-      const [loadedSettings, loadedSongs] = await Promise.all([
+      const [loadedSettings, loadedSongs, loadedPlaylists, loadedSessions] = await Promise.all([
         window.cadence.library.getSettings(),
         window.cadence.library.listSongs(),
+        window.cadence.library.listPlaylists?.().catch(() => []) ?? Promise.resolve([]),
+        window.cadence.library.listSessions?.().catch(() => []) ?? Promise.resolve([]),
       ]);
       setSettings(loadedSettings);
+      setPlaylists(Array.isArray(loadedPlaylists) ? loadedPlaylists : []);
+      setSessions(Array.isArray(loadedSessions) ? loadedSessions : []);
       setInstMix(loadedSettings.defaultInstMix);
       setGuideMix(loadedSettings.defaultGuideMix);
       setSynthMix(loadedSettings.defaultSynthGuideMix);
@@ -130,6 +172,39 @@ export const App: React.FC = () => {
       const merged = [demo, ...loadedSongs.filter((s) => s.id !== DEMO_SONG_ID)];
       setSongs(merged);
       setActiveSongId(loadedSongs[0]?.id || DEMO_SONG_ID);
+
+      // Background auto-re-romanize pass for old saved Japanese songs whose romanization still contains raw kanji
+      if (loadedSettings.autoRomanizeJapanese !== false) {
+        const style = loadedSettings.romanizeStyle || 'singable';
+        const brokenSongs = loadedSongs.filter((s) => {
+          const ls = s.lyrics?.lines;
+          if (!ls?.length) return false;
+          const hasJa = ls.some((l) => /[\u3040-\u309f\u30a0-\u30ff]/.test(l.text)) &&
+            ls.some((l) => /[\u4e00-\u9faf]/.test(l.text));
+          return hasJa && ls.some((l) => Boolean(l.romanization) && /[\u4e00-\u9faf]/.test(l.romanization || ''));
+        });
+        for (const s of brokenSongs) {
+          const key = `${s.id}:${s.lyrics?.fetchedAt || 0}`;
+          if (reRomanizedKeysRef.current.has(key)) continue;
+          reRomanizedKeysRef.current.add(key);
+          const beforeLines = s.lyrics!.lines;
+          const beforeRawCount = beforeLines.filter((l) => l.romanization && /[\u4e00-\u9faf]/.test(l.romanization)).length;
+          window.cadence.lyrics
+            .romanizeLines(beforeLines, style)
+            .then(async (romLines) => {
+              const afterRawCount = romLines.filter((l) => l.romanization && /[\u4e00-\u9faf]/.test(l.romanization)).length;
+              if (afterRawCount >= beforeRawCount) return;
+              const updated: SongRecord = {
+                ...s,
+                lyrics: { ...s.lyrics!, lines: romLines },
+                updatedAt: Date.now(),
+              };
+              await window.cadence.library.saveSong(updated);
+              setSongs((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+            })
+            .catch(() => {});
+        }
+      }
     };
     boot();
 
@@ -183,7 +258,11 @@ export const App: React.FC = () => {
       liveTrailRef.current = [];
       samplesRef.current = [];
       inTuneCountRef.current = 0;
+      streakRef.current = 0;
+      missCountRef.current = 0;
+      lastStreakTickMsRef.current = 0;
       setLiveScore(0);
+      setLiveStreak(0);
 
       if (activeSong.isDemo) {
         const bufs = await renderDemoBuffers();
@@ -229,6 +308,16 @@ export const App: React.FC = () => {
       audioEngine.setMix(instMix, guideMix, synthMix, soloMode);
       audioEngine.setTranspose(transpose);
       audioEngine.setPlaybackRate(speed);
+
+      if (pendingAutoPlayRef.current && !cancelled) {
+        pendingAutoPlayRef.current = false;
+        audioEngine
+          .play()
+          .then(() => {
+            if (!cancelled) setIsPlaying(true);
+          })
+          .catch(() => {});
+      }
     };
 
     load().catch(() => {});
@@ -247,22 +336,35 @@ export const App: React.FC = () => {
     }
   }, [activeSong?.noteBlocks, activeSong?.referencePitch, activeSong?.noteSource, settings?.synthGuideMode]);
 
-  // Auto-romanize Japanese lyrics locally if enabled and missing (works on existing saved songs too!)
+  // Auto-romanize Japanese / Korean lyrics locally if enabled & missing, or re-romanize broken raw kanji!
   useEffect(() => {
     if (!settings || settings.autoRomanizeJapanese === false || !activeSong?.lyrics?.lines?.length) return;
     const lines = activeSong.lyrics.lines;
     const hasKana = lines.some((l) => /[\u3040-\u309f\u30a0-\u30ff]/.test(l.text));
-    if (!hasKana) return;
-    const alreadyDone = lines.some((l) => Boolean(l.romanization));
-    if (alreadyDone) return;
+    const hasKorean = lines.some((l) => /[\uac00-\ud7af]/.test(l.text));
+    if (!hasKana && !hasKorean) return;
+    const missingRomaji = !lines.some((l) => Boolean(l.romanization));
+    const beforeRawKanjiCount = hasKana
+      ? lines.filter((l) => Boolean(l.romanization) && /[\u4e00-\u9faf]/.test(l.romanization || '')).length
+      : 0;
+    const brokenKanjiRomaji = hasKana && beforeRawKanjiCount > 0;
+    if (!missingRomaji && !brokenKanjiRomaji) return;
+
+    const dedupeKey = `${activeSong.id}:${activeSong.lyrics?.fetchedAt || 0}`;
+    if (reRomanizedKeysRef.current.has(dedupeKey)) return;
+    reRomanizedKeysRef.current.add(dedupeKey);
 
     let cancelled = false;
     window.cadence.lyrics
       .romanizeLines(lines, settings.romanizeStyle || 'singable')
       .then((romLines) => {
         if (cancelled) return;
-        const added = romLines.some((l) => Boolean(l.romanization));
-        if (!added) return;
+        const added = missingRomaji && romLines.some((l) => Boolean(l.romanization));
+        const afterRawKanjiCount = hasKana
+          ? romLines.filter((l) => Boolean(l.romanization) && /[\u4e00-\u9faf]/.test(l.romanization || '')).length
+          : 0;
+        const fixedKanji = brokenKanjiRomaji && afterRawKanjiCount < beforeRawKanjiCount;
+        if (!added && !fixedKanji) return;
         const updated: SongRecord = {
           ...activeSong,
           lyrics: { ...activeSong.lyrics!, lines: romLines },
@@ -337,6 +439,18 @@ export const App: React.FC = () => {
 
     if (save && total >= 8) {
       await window.cadence.library.saveSession(session);
+      setSessions((prev) => [session, ...prev]);
+      setSongs((prev) =>
+        prev.map((s) =>
+          s.id === song.id
+            ? {
+                ...s,
+                bestScore: Math.max(s.bestScore ?? 0, session.overallScore),
+                practiceCount: (s.practiceCount ?? 0) + 1,
+              }
+            : s
+        )
+      );
     }
     return session;
   }, []);
@@ -370,7 +484,22 @@ export const App: React.FC = () => {
         if (err !== null) {
           const inTune = Math.abs(err) <= cfg.mic.centsTolerance;
           samplesRef.current.push({ songTimeMs: evt.songTimeMs, centErr: err, inTune });
-          if (inTune) inTuneCountRef.current++;
+          if (inTune) {
+            inTuneCountRef.current++;
+            missCountRef.current = 0;
+            if (
+              evt.songTimeMs - lastStreakTickMsRef.current >= 220 ||
+              evt.songTimeMs < lastStreakTickMsRef.current
+            ) {
+              streakRef.current += 1;
+              lastStreakTickMsRef.current = evt.songTimeMs;
+            }
+          } else {
+            missCountRef.current += 1;
+            if (missCountRef.current >= 8) {
+              streakRef.current = 0;
+            }
+          }
         }
       }
 
@@ -395,6 +524,7 @@ export const App: React.FC = () => {
       if (total > 0 && audioEngine.getIsPlaying()) {
         setLiveScore((inTuneCountRef.current / total) * 100);
       }
+      setLiveStreak(streakRef.current);
     };
 
     audioEngine.onEnded = async () => {
@@ -411,7 +541,29 @@ export const App: React.FC = () => {
         }
       }
       const sess = await buildSessionReport(true);
-      if (sess && samplesRef.current.length >= 6) {
+      const hadScore = Boolean(sess && samplesRef.current.length >= 6);
+
+      // Up Next queue auto-advance!
+      const q = queueIdsRef.current;
+      if (q.length > 0) {
+        const nextIdx = q.findIndex((id) => songsRef.current.some((s) => s.id === id));
+        if (nextIdx >= 0) {
+          const nextId = q[nextIdx];
+          const nextSong = songsRef.current.find((s) => s.id === nextId)!;
+          setQueueIds(q.slice(nextIdx + 1));
+          pendingAutoPlayRef.current = true;
+          setActiveSongId(nextId);
+          showToast(
+            hadScore && sess
+              ? `Score ${Math.round(sess.overallScore)} · Up Next: ${nextSong.title}`
+              : `Up Next: ${nextSong.title}`
+          );
+          return;
+        }
+        setQueueIds([]);
+      }
+
+      if (hadScore && sess) {
         setReportSession(sess);
       }
     };
@@ -443,8 +595,13 @@ export const App: React.FC = () => {
   };
 
   const handleSeek = (sec: number) => {
-    audioEngine.seek(sec);
-    setCurrentTimeSec(sec);
+    const clamped = Math.max(0, Math.min(durationSec, sec));
+    audioEngine.seek(clamped);
+    setCurrentTimeSec(clamped);
+    streakRef.current = 0;
+    missCountRef.current = 0;
+    lastStreakTickMsRef.current = 0;
+    setLiveStreak(0);
   };
 
   const showToast = useCallback((msg: string) => {
@@ -458,6 +615,9 @@ export const App: React.FC = () => {
       audioEngine.stopMic();
       setMicActive(false);
       setRecording(false);
+      streakRef.current = 0;
+      missCountRef.current = 0;
+      setLiveStreak(0);
     } else {
       try {
         await audioEngine.startMic(settings.mic);
@@ -511,7 +671,55 @@ export const App: React.FC = () => {
   const handleDeleteSong = async (songId: string) => {
     await window.cadence.library.deleteSong(songId);
     setSongs((prev) => prev.filter((s) => s.id !== songId));
+    setQueueIds((prev) => prev.filter((id) => id !== songId));
+    setSessions((prev) => prev.filter((sess) => sess.songId !== songId));
     if (activeSongId === songId) setActiveSongId(DEMO_SONG_ID);
+  };
+
+  const handleSavePlaylist = async (playlist: Playlist) => {
+    const saved = await window.cadence.library.savePlaylist(playlist);
+    setPlaylists((prev) => {
+      const idx = prev.findIndex((p) => p.id === saved.id);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = saved;
+        return copy;
+      }
+      return [...prev, saved];
+    });
+  };
+
+  const handleDeletePlaylist = async (playlistId: string) => {
+    await window.cadence.library.deletePlaylist(playlistId);
+    setPlaylists((prev) => prev.filter((p) => p.id !== playlistId));
+  };
+
+  const handleDeleteSession = async (sessionId: string) => {
+    await window.cadence.library.deleteSession(sessionId);
+    const [nextSessions, nextSongs] = await Promise.all([
+      window.cadence.library.listSessions().catch(() => null),
+      window.cadence.library.listSongs().catch(() => null),
+    ]);
+    if (nextSessions) {
+      setSessions(nextSessions);
+    } else {
+      setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+    }
+    if (nextSongs) {
+      const demo = getDemoSongRecord();
+      setSongs([demo, ...nextSongs.filter((s) => s.id !== DEMO_SONG_ID)]);
+    }
+  };
+
+  const handleToggleQueue = (song: SongRecord) => {
+    setQueueIds((prev) => {
+      if (prev.includes(song.id)) {
+        showToast(`Removed "${song.title}" from Up Next`);
+        return prev.filter((id) => id !== song.id);
+      }
+      showToast(`Added "${song.title}" to Up Next`);
+      return [...prev, song.id];
+    });
   };
 
   const handleApplyLyrics = async (lyrics: LyricDoc, shouldAlignNotes = true) => {
@@ -519,7 +727,7 @@ export const App: React.FC = () => {
     let finalLyrics = lyrics;
     if (
       settings?.autoRomanizeJapanese !== false &&
-      lyrics.lines.some((l) => /[\u3040-\u309f\u30a0-\u30ff]/.test(l.text))
+      lyrics.lines.some((l) => /[\u3040-\u309f\u30a0-\u30ff\uac00-\ud7af]/.test(l.text))
     ) {
       try {
         const romLines = await window.cadence.lyrics.romanizeLines(
@@ -669,6 +877,13 @@ export const App: React.FC = () => {
         showToast('Headphones disconnected — playback paused.');
       }
     };
+    const onFocusLost = () => {
+      if (audioEngine.getIsPlaying()) {
+        audioEngine.pause();
+        setIsPlaying(false);
+        showToast('Audio focus lost — playback paused.');
+      }
+    };
     const handleSharePayload = async (type?: string, value?: string) => {
       if (!type || !value) return;
       if (type === 'url') {
@@ -697,15 +912,128 @@ export const App: React.FC = () => {
       if (s?.type && s?.value) handleSharePayload(s.type, s.value);
     });
     window.addEventListener('cadence:audio-noisy', onNoisy);
+    window.addEventListener('cadence:audio-focus-lost', onFocusLost);
     window.addEventListener('cadence:share-intent', onShareEvent);
     return () => {
       window.removeEventListener('cadence:audio-noisy', onNoisy);
+      window.removeEventListener('cadence:audio-focus-lost', onFocusLost);
       window.removeEventListener('cadence:share-intent', onShareEvent);
     };
   }, [showToast, switchTab]);
 
+  // Keep latest handlers accessible to desktop keyboard shortcuts without re-subscribing
+  shortcutHandlersRef.current = {
+    togglePlay: () => {
+      handleTogglePlay().catch(() => {});
+    },
+    seekDelta: (delta) => {
+      handleSeek(audioEngine.getCurrentTimeSec() + delta);
+    },
+    transposeDelta: (delta) => {
+      setTranspose((prev) => {
+        const next = Math.max(-6, Math.min(6, prev + delta));
+        audioEngine.setTranspose(next);
+        showToast(`Key ${next > 0 ? `+${next}` : next}`);
+        return next;
+      });
+    },
+    loopActiveLine: () => {
+      const song = activeSongRef.current;
+      const lines = song?.lyrics?.lines || [];
+      if (!lines.length) {
+        showToast('No lyrics loaded to loop.');
+        return;
+      }
+      const offsetMs = song?.lyrics?.offsetMs || 0;
+      const idx = findActiveLineIndex(lines, audioEngine.getCurrentTimeSec() * 1000 - offsetMs);
+      if (idx < 0) return;
+      const line = lines[idx];
+      const s = Math.max(0, (line.startMs + offsetMs) / 1000 - 0.35);
+      const en = Math.min(durationSec, (line.endMs + offsetMs) / 1000 + 0.5);
+      if (loopRange && Math.abs(loopRange.startSec - s) < 0.35) {
+        setLoopRange(null);
+        audioEngine.setLoopRange(null);
+        showToast('Phrase loop cleared.');
+      } else {
+        const r = { startSec: s, endSec: en };
+        setLoopRange(r);
+        audioEngine.setLoopRange(r);
+        handleSeek(s);
+        showToast('Looping active lyric line.');
+      }
+    },
+    toggleMic: () => {
+      handleToggleMic().catch(() => {});
+    },
+    toggleRecord: () => {
+      handleToggleRecord().catch(() => {});
+    },
+    toggleShortcuts: () => {
+      setShowShortcuts((v) => !v);
+    },
+    isBlocked: () =>
+      Boolean(showAutoSearch || lyricsModalSong || syncLabSong || showMicWizard || reportSession || statsModalSong || showAddModal),
+    closeOverlays: () => {
+      if (showShortcuts) { setShowShortcuts(false); return true; }
+      if (statsModalSong) { setStatsModalSong(null); return true; }
+      return false;
+    },
+  };
+
+  // Desktop keyboard shortcuts (ignored when typing in form fields or blocking modals are open)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+      const h = shortcutHandlersRef.current;
+      if (e.key === 'Escape') {
+        if (h.closeOverlays()) e.preventDefault();
+        return;
+      }
+      if (e.key === '?') {
+        e.preventDefault();
+        h.toggleShortcuts();
+        return;
+      }
+      if (h.isBlocked()) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        h.togglePlay();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        h.seekDelta(-5);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        h.seekDelta(5);
+      } else if (e.key === 'j' || e.key === 'J') {
+        e.preventDefault();
+        h.transposeDelta(-1);
+      } else if (e.key === 'k' || e.key === 'K') {
+        e.preventDefault();
+        h.transposeDelta(1);
+      } else if (e.key === 'l' || e.key === 'L') {
+        e.preventDefault();
+        h.loopActiveLine();
+      } else if (e.key === 'm' || e.key === 'M') {
+        e.preventDefault();
+        h.toggleMic();
+      } else if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        h.toggleRecord();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   useEffect(() => {
     const onBack = (evt: Event) => {
+      if (showShortcuts) { setShowShortcuts(false); evt.preventDefault(); return; }
+      if (statsModalSong) { setStatsModalSong(null); evt.preventDefault(); return; }
       if (showAutoSearch) { setShowAutoSearch(false); evt.preventDefault(); return; }
       if (lyricsModalSong) { setLyricsModalSong(null); evt.preventDefault(); return; }
       if (syncLabSong) { setSyncLabSong(null); evt.preventDefault(); return; }
@@ -716,7 +1044,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('cadence:android-back', onBack);
     return () => window.removeEventListener('cadence:android-back', onBack);
-  }, [showAutoSearch, lyricsModalSong, syncLabSong, showMicWizard, reportSession, showAddModal, tab]);
+  }, [showShortcuts, statsModalSong, showAutoSearch, lyricsModalSong, syncLabSong, showMicWizard, reportSession, showAddModal, tab]);
 
   if (!settings) return null;
 
@@ -777,6 +1105,7 @@ export const App: React.FC = () => {
               vocalRangeHigh={settings.vocalRangeHighMidi}
               loopRange={loopRange}
               liveScore={liveScore}
+              liveStreak={liveStreak}
               onTogglePlay={handleTogglePlay}
               onSeek={handleSeek}
               onTranspose={(delta) => {
@@ -816,6 +1145,8 @@ export const App: React.FC = () => {
                 const sess = await buildSessionReport(false);
                 if (sess) setReportSession(sess);
               }}
+              onOpenStats={() => activeSong && setStatsModalSong(activeSong)}
+              onOpenShortcuts={() => setShowShortcuts(true)}
               showRomanization={settings.showRomanization !== false}
               onToggleRomanization={() =>
                 handleUpdateSettings({
@@ -823,6 +1154,15 @@ export const App: React.FC = () => {
                   showRomanization: settings.showRomanization === false,
                 })
               }
+              showTranslation={settings.showTranslation !== false}
+              onToggleTranslation={() =>
+                handleUpdateSettings({
+                  ...settings,
+                  showTranslation: settings.showTranslation === false,
+                })
+              }
+              countdownEnabled={settings.countdownEnabled !== false}
+              showComboEffects={settings.showComboEffects !== false}
               onUpgradePitch={handleUpgradePitch}
               upgradingPitch={upgradingPitch}
               pitchEngine={settings.pitchEngine || 'fcpe'}
@@ -839,12 +1179,20 @@ export const App: React.FC = () => {
               <LibraryView
                 songs={songs}
                 activeSongId={activeSongId}
+                playlists={playlists}
+                sessions={sessions}
+                queueIds={queueIds}
                 onSelectSong={(s) => {
                   setActiveSongId(s.id);
                   switchTab('stage');
                 }}
                 onSaveSong={handleSaveSong}
                 onDeleteSong={handleDeleteSong}
+                onSavePlaylist={handleSavePlaylist}
+                onDeletePlaylist={handleDeletePlaylist}
+                onToggleQueue={handleToggleQueue}
+                onClearQueue={() => setQueueIds([])}
+                onOpenStats={(s) => setStatsModalSong(s)}
                 onOpenLyrics={(s) => setLyricsModalSong(s)}
                 onOpenSyncLab={(s) => {
                   setActiveSongId(s.id);
@@ -1012,6 +1360,27 @@ export const App: React.FC = () => {
             }}
             onClose={() => setReportSession(null)}
           />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {statsModalSong && (
+          <SongStatsModal
+            song={statsModalSong}
+            sessions={sessions.filter((s) => s.songId === statsModalSong.id)}
+            outputDeviceId={settings.outputDeviceId}
+            onPlaySong={() => {
+              setActiveSongId(statsModalSong.id);
+              setStatsModalSong(null);
+              switchTab('stage');
+            }}
+            onDeleteSession={handleDeleteSession}
+            onClose={() => setStatsModalSong(null)}
+          />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {showShortcuts && (
+          <ShortcutsModal onClose={() => setShowShortcuts(false)} />
         )}
       </AnimatePresence>
       <AnimatePresence>

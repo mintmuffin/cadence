@@ -27,6 +27,9 @@ import android.view.WindowManager;
 import androidx.activity.result.ActivityResult;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
+import com.atilika.kuromoji.ipadic.Token;
+import com.atilika.kuromoji.ipadic.Tokenizer;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -40,14 +43,32 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 @CapacitorPlugin(name = "CadenceNative")
 public class CadenceNativePlugin extends Plugin {
     private static final String TAG = "CadenceNative";
+    private static final long MAX_COOKIES_BYTES = 5L * 1024L * 1024L;
+    private static final Object KUROMOJI_LOCK = new Object();
+    private static volatile Tokenizer kuromojiTokenizer = null;
     private final ExecutorService executor = Executors.newFixedThreadPool(4);
     public static volatile File pendingInstallApk = null;
+
+    private static Tokenizer getKuromojiTokenizer() {
+        Tokenizer local = kuromojiTokenizer;
+        if (local == null) {
+            synchronized (KUROMOJI_LOCK) {
+                local = kuromojiTokenizer;
+                if (local == null) {
+                    local = new Tokenizer();
+                    kuromojiTokenizer = local;
+                }
+            }
+        }
+        return local;
+    }
 
     private String queryDisplayName(Uri uri) {
         String name = "file";
@@ -79,7 +100,7 @@ public class CadenceNativePlugin extends Plugin {
         try {
             PackageInfo info = getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0);
             JSObject ret = new JSObject();
-            ret.put("versionName", info.versionName != null ? info.versionName : "0.1.1");
+            ret.put("versionName", info.versionName != null ? info.versionName : "0.1.2");
             ret.put("versionCode", Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode);
             call.resolve(ret);
         } catch (Exception e) {
@@ -450,16 +471,144 @@ public class CadenceNativePlugin extends Plugin {
     }
 
     @PluginMethod
-    public void updateYtDlp(PluginCall call) {
+    public void tokenizeJapanese(PluginCall call) {
+        String text = call.getString("text", "");
+        if (text == null || text.isEmpty()) {
+            JSObject ret = new JSObject();
+            ret.put("tokens", new JSArray());
+            call.resolve(ret);
+            return;
+        }
         executor.execute(() -> {
             try {
-                String st = YouTubeService.updateYtDlp(getContext());
+                Tokenizer tokenizer = getKuromojiTokenizer();
+                List<Token> parsed = tokenizer.tokenize(text);
+                JSArray arr = new JSArray();
+                for (Token t : parsed) {
+                    JSObject row = new JSObject();
+                    row.put("surface", t.getSurface() != null ? t.getSurface() : "");
+                    row.put("reading", t.getReading() != null ? t.getReading() : "");
+                    row.put("pos", t.getPartOfSpeechLevel1() != null ? t.getPartOfSpeechLevel1() : "");
+                    row.put("posDetail1", t.getPartOfSpeechLevel2() != null ? t.getPartOfSpeechLevel2() : "");
+                    arr.put(row);
+                }
+                JSObject ret = new JSObject();
+                ret.put("tokens", arr);
+                call.resolve(ret);
+            } catch (Throwable t) {
+                Log.e(TAG, "Japanese tokenization failed", t);
+                call.reject("Tokenize failed: " + CadenceApp.describeThrowable(t));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void getYtDlpInfo(PluginCall call) {
+        executor.execute(() -> {
+            try {
+                call.resolve(YouTubeService.getYtDlpInfo(getContext()));
+            } catch (Throwable t) {
+                Log.e(TAG, "getYtDlpInfo failed", t);
+                call.reject("yt-dlp info failed: " + CadenceApp.describeThrowable(t));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void updateYtDlp(PluginCall call) {
+        String channel = call.getString("channel", "stable");
+        executor.execute(() -> {
+            try {
+                String st = YouTubeService.updateYtDlp(getContext(), channel);
+                JSObject info = YouTubeService.getYtDlpInfo(getContext());
                 JSObject ret = new JSObject();
                 ret.put("status", st);
+                ret.put("version", info.optString("version", ""));
+                ret.put("sizeBytes", info.optLong("sizeBytes", 0L));
                 call.resolve(ret);
             } catch (Throwable t) {
                 Log.e(TAG, "yt-dlp update failed", t);
                 call.reject("yt-dlp update failed: " + CadenceApp.describeThrowable(t));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void importCookiesTxt(PluginCall call) {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        intent.setType("text/plain");
+        startActivityForResult(call, intent, "onCookiesPicked");
+    }
+
+    @ActivityCallback
+    private void onCookiesPicked(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) {
+            JSObject ret = new JSObject();
+            ret.put("imported", false);
+            ret.put("name", "");
+            call.resolve(ret);
+            return;
+        }
+        Uri uri = result.getData().getData();
+        executor.execute(() -> {
+            File dest = YouTubeService.getCookiesFile(getContext());
+            File tmp = new File(dest.getAbsolutePath() + ".tmp");
+            try {
+                String name = queryDisplayName(uri);
+                File parent = dest.getParentFile();
+                if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                    throw new Exception("Cannot create directory: " + parent.getAbsolutePath());
+                }
+                if (tmp.exists()) tmp.delete();
+                long total = 0L;
+                try (InputStream is = getContext().getContentResolver().openInputStream(uri);
+                     FileOutputStream os = new FileOutputStream(tmp)) {
+                    if (is == null) throw new Exception("Could not open selected file");
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = is.read(buf)) != -1) {
+                        total += n;
+                        if (total > MAX_COOKIES_BYTES) {
+                            throw new Exception("cookies.txt exceeds 5 MB limit");
+                        }
+                        os.write(buf, 0, n);
+                    }
+                }
+                if (total == 0L) {
+                    tmp.delete();
+                    throw new Exception("Selected cookies file is empty");
+                }
+                if (dest.exists()) dest.delete();
+                if (!tmp.renameTo(dest)) {
+                    throw new Exception("Failed to save cookies.txt");
+                }
+                JSObject ret = new JSObject();
+                ret.put("imported", true);
+                ret.put("name", name);
+                call.resolve(ret);
+            } catch (Throwable t) {
+                if (tmp.exists()) tmp.delete();
+                Log.e(TAG, "cookies.txt import failed", t);
+                call.reject("Cookies import failed: " + CadenceApp.describeThrowable(t));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void clearCookies(PluginCall call) {
+        executor.execute(() -> {
+            try {
+                File cookies = YouTubeService.getCookiesFile(getContext());
+                if (cookies.exists()) cookies.delete();
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                call.resolve(ret);
+            } catch (Throwable t) {
+                Log.e(TAG, "clearCookies failed", t);
+                call.reject("Clear cookies failed: " + CadenceApp.describeThrowable(t));
             }
         });
     }

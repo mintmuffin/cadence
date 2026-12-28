@@ -5,10 +5,14 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Color;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -25,6 +29,8 @@ public class MainActivity extends BridgeActivity {
     public static volatile String pendingShareValue = null;
 
     private BroadcastReceiver noisyReceiver;
+    private AudioManager audioManager;
+    private AudioFocusRequest audioFocusRequest;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -43,6 +49,7 @@ public class MainActivity extends BridgeActivity {
         configureWebView();
         handleIncomingIntent(getIntent());
         registerHeadsetUnplugReceiver();
+        registerAudioFocusListener();
     }
 
     @Override
@@ -153,9 +160,43 @@ public class MainActivity extends BridgeActivity {
         registerReceiver(noisyReceiver, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
     }
 
+    private void registerAudioFocusListener() {
+        try {
+            audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (audioManager == null) return;
+            AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build();
+            AudioManager.OnAudioFocusChangeListener listener = focusChange -> {
+                if (focusChange == AudioManager.AUDIOFOCUS_LOSS
+                        || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                    String reason = focusChange == AudioManager.AUDIOFOCUS_LOSS ? "permanent" : "transient";
+                    if (bridge != null && bridge.getWebView() != null) {
+                        String js = "window.dispatchEvent(new CustomEvent('cadence:audio-focus-lost',{detail:{reason:'"
+                                + reason + "'}}));";
+                        bridge.getWebView().post(() -> {
+                            try {
+                                bridge.getWebView().evaluateJavascript(js, null);
+                            } catch (Throwable ignored) {}
+                        });
+                    }
+                }
+            };
+            audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(attrs)
+                    .setOnAudioFocusChangeListener(listener, new Handler(Looper.getMainLooper()))
+                    .build();
+            audioManager.requestAudioFocus(audioFocusRequest);
+        } catch (Throwable ignored) {}
+    }
+
     @Override
     public void onResume() {
         super.onResume();
+        if (audioManager != null && audioFocusRequest != null) {
+            try { audioManager.requestAudioFocus(audioFocusRequest); } catch (Throwable ignored) {}
+        }
         // Notify JS if returning from "Install unknown apps" permission screen
         if (CadenceNativePlugin.pendingInstallApk != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 && getPackageManager().canRequestPackageInstalls()) {
@@ -168,6 +209,10 @@ public class MainActivity extends BridgeActivity {
         if (noisyReceiver != null) {
             try { unregisterReceiver(noisyReceiver); } catch (Throwable ignored) {}
             noisyReceiver = null;
+        }
+        if (audioManager != null && audioFocusRequest != null) {
+            try { audioManager.abandonAudioFocusRequest(audioFocusRequest); } catch (Throwable ignored) {}
+            audioFocusRequest = null;
         }
         super.onDestroy();
     }

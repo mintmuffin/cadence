@@ -12,6 +12,7 @@ import {
   Keyboard,
   ExternalLink,
   FileMusic,
+  Languages,
 } from 'lucide-react';
 import { LyricCandidate, LyricDoc, OnlineKaraokeHit, ProviderSearchResult, SongRecord } from '../types';
 import { M3ELoadingIndicator } from './ExpressiveShapes';
@@ -359,6 +360,7 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ song, onApply, onApply
                     )}
                     {allCandidates.map((cand) => {
                       const isSel = selected?.id === cand.id;
+                      const hasTrans = cand.doc.lines.some((l) => Boolean(l.translation));
                       return (
                         <button
                           key={cand.id}
@@ -380,10 +382,17 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ song, onApply, onApply
                             <strong style={{ fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                               {cand.title}
                             </strong>
-                            <span className={`chip ${cand.syncKind === 'word' ? 'hit' : cand.syncKind === 'line' ? 'primary' : ''}`}>
-                              {cand.syncKind === 'word' && <Sparkles size={11} />}
-                              {cand.syncKind === 'word' ? 'WORD SYNC' : cand.syncKind === 'line' ? 'LINE SYNC' : 'PLAIN'}
-                            </span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                              {hasTrans && (
+                                <span className="chip primary" style={{ fontSize: 10, padding: '2px 7px' }}>
+                                  <Languages size={11} /> TRANS
+                                </span>
+                              )}
+                              <span className={`chip ${cand.syncKind === 'word' ? 'hit' : cand.syncKind === 'line' ? 'primary' : ''}`}>
+                                {cand.syncKind === 'word' && <Sparkles size={11} />}
+                                {cand.syncKind === 'word' ? 'WORD SYNC' : cand.syncKind === 'line' ? 'LINE SYNC' : 'PLAIN'}
+                              </span>
+                            </div>
                           </div>
                           <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)', display: 'flex', justifyContent: 'space-between' }}>
                             <span>{cand.artist} · {cand.providerLabel}</span>
@@ -409,14 +418,19 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ song, onApply, onApply
                       )}
                     </div>
                     {exportNotice && <div className="chip hit" style={{ marginBottom: 8, fontSize: 11 }}>{exportNotice}</div>}
-                    <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, paddingRight: 4 }}>
+                    <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 7, paddingRight: 4 }}>
                       {selected ? (
                         selected.doc.lines.slice(0, 60).map((l) => (
                           <div key={l.id} style={{ display: 'flex', gap: 10, fontSize: 13 }}>
-                            <span className="tabular" style={{ color: 'var(--md-primary)', fontSize: 11, minWidth: 42 }}>
+                            <span className="tabular" style={{ color: 'var(--md-primary)', fontSize: 11, minWidth: 42, flexShrink: 0, paddingTop: 1 }}>
                               {formatTime(l.startMs / 1000)}
                             </span>
-                            <span>{l.text}</span>
+                            <div style={{ minWidth: 0 }}>
+                              <div>{l.text}</div>
+                              {l.translation && (
+                                <div className="lyrics-trans-preview">{l.translation}</div>
+                              )}
+                            </div>
                           </div>
                         ))
                       ) : (

@@ -286,6 +286,38 @@ function registerIpc(): void {
   ipcMain.handle('library:deleteSong', (_e, songId) => store.deleteSong(songId));
   ipcMain.handle('library:listSessions', (_e, songId) => store.listSessions(songId));
   ipcMain.handle('library:saveSession', (_e, session) => store.saveSession(session));
+  ipcMain.handle('library:deleteSession', (_e, id: string) => store.deleteSession(id));
+  ipcMain.handle('library:listPlaylists', () => store.listPlaylists());
+  ipcMain.handle('library:savePlaylist', (_e, playlist) => store.savePlaylist(playlist));
+  ipcMain.handle('library:deletePlaylist', (_e, id: string) => store.deletePlaylist(id));
+  ipcMain.handle('library:exportBackup', async () => {
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const res = await dialog.showSaveDialog(mainWindow!, {
+      title: 'Export Cadence Backup',
+      defaultPath: `cadence-backup-${dateStamp}.cadence`,
+      filters: [
+        { name: 'Cadence Backup', extensions: ['cadence'] },
+        { name: 'JSON', extensions: ['json'] },
+      ],
+    });
+    if (res.canceled || !res.filePath) return null;
+    const payload = store.buildBackupPayload();
+    fs.writeFileSync(res.filePath, JSON.stringify(payload, null, 2), 'utf-8');
+    return res.filePath;
+  });
+  ipcMain.handle('library:importBackup', async () => {
+    const res = await dialog.showOpenDialog(mainWindow!, {
+      title: 'Import Cadence Backup',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Cadence Backup', extensions: ['cadence', 'json'] },
+      ],
+    });
+    if (res.canceled || res.filePaths.length === 0) return null;
+    const raw = fs.readFileSync(res.filePaths[0], 'utf-8');
+    const parsed = JSON.parse(raw);
+    return store.mergeBackupPayload(parsed);
+  });
   ipcMain.handle('library:getSettings', () => store.getSettings());
   ipcMain.handle('library:saveSettings', (_e, settings) => store.saveSettings(settings));
 

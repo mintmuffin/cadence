@@ -15,8 +15,8 @@ android {
         applicationId "app.cadence.studio"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 101
-        versionName "0.1.1"
+        versionCode 102
+        versionName "0.1.2"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
@@ -46,7 +46,10 @@ android {
                 'META-INF/LICENSE.txt',
                 'META-INF/NOTICE',
                 'META-INF/NOTICE.txt',
-                'META-INF/*.kotlin_module'
+                'META-INF/*.kotlin_module',
+                'META-INF/CONTRIBUTORS.md',
+                'META-INF/LICENSE.md',
+                'META-INF/NOTICE.md'
             ]
         }
     }
@@ -94,6 +97,9 @@ dependencies {
     implementation 'com.github.teamnewpipe:NewPipeExtractor:v0.27.1'
     implementation 'io.github.junkfood02.youtubedl-android:library:0.18.1'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+
+    // Built-in offline Japanese morphological analyzer (kanji -> katakana readings)
+    implementation 'com.atilika.kuromoji:kuromoji-ipadic:0.9.0'
 
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"

@@ -1,8 +1,15 @@
 import path from 'path';
-import fs from 'fs';
 import type { Tokenizer, IpadicFeatures } from 'kuromoji';
 import { LyricLine, LyricWord } from './types';
 import { resolveUnpackedAppPath } from '../paths';
+
+/**
+ * NOTE: The pure JP Hepburn conversion, particle handling, alignment logic, and
+ * Korean Revised Romanization below intentionally mirror `src/shared/jpRomajiCore.ts`
+ * and `src/shared/hangulRomaji.ts` because `tsconfig.electron.json` keeps
+ * `rootDir: "electron"` (matching `electron/lyrics/{parsers,providers,types}.ts`).
+ * Keep edits in sync with both shared modules.
+ */
 
 // Lazy singleton kuromoji tokenizer loaded once from local unpacked node_modules/kuromoji/dict
 let tokenizerPromise: Promise<Tokenizer<IpadicFeatures>> | null = null;
@@ -29,8 +36,22 @@ function getTokenizer(): Promise<Tokenizer<IpadicFeatures>> {
   return tokenizerPromise;
 }
 
+export interface JpToken {
+  surface: string;
+  reading: string;
+  pos: string;
+  posDetail1: string;
+  posDetail2?: string;
+  pronunciation?: string;
+  wordPosition?: number;
+}
+
 const KANA_RE = /[\u3040-\u309f\u30a0-\u30ff]/;
 const JP_CHAR_RE = /[\u3040-\u309f\u30a0-\u30ff\u4e00-\u9faf]/;
+const KANJI_RE = /[\u4e00-\u9faf]/;
+const HANGUL_RE = /[\uac00-\ud7a3]/;
+const HANGUL_BASE = 0xac00;
+const HANGUL_END = 0xd7a3;
 
 export function looksLikeJapaneseLines(lines: { text: string }[]): boolean {
   // Require at least one Hiragana/Katakana character in the song so pure Chinese songs aren't turned into romaji
@@ -88,23 +109,27 @@ const MONOGRAPHS: Record<string, string> = {
 };
 
 const FIXED_EXPRESSIONS: Record<string, string> = {
-  'こんにちは': 'konnichiwa',
-  'こんにちわ': 'konnichiwa',
-  'こんばんは': 'konbanwa',
-  'こんばんわ': 'konbanwa',
-  'では': 'dewa',
-  'それでは': 'soredewa',
-  'または': 'matawa',
-  'あるいは': 'aruiwa',
-  'もしくは': 'moshikuwa',
-  'とは': 'towa',
-  'には': 'niwa',
-  'からは': 'karawa',
-  'までは': 'madewa',
-  'としては': 'toshitewa',
-  'やっぱり': 'yappari',
-  'やはり': 'yahari',
+  こんにちは: 'konnichiwa',
+  こんにちわ: 'konnichiwa',
+  こんばんは: 'konbanwa',
+  こんばんわ: 'konbanwa',
+  では: 'dewa',
+  それでは: 'soredewa',
+  または: 'matawa',
+  あるいは: 'aruiwa',
+  もしくは: 'moshikuwa',
+  とは: 'towa',
+  には: 'niwa',
+  からは: 'karawa',
+  までは: 'madewa',
+  としては: 'toshitewa',
+  やっぱり: 'yappari',
+  やはり: 'yahari',
 };
+
+const WA_PREV_SURFACES = new Set([
+  'で', 'に', 'と', 'じゃ', 'て', 'も', 'から', 'まで', 'より', 'だけ', 'って', 'なら', 'ほど',
+]);
 
 function applyMacrons(romaji: string): string {
   return romaji
@@ -124,7 +149,7 @@ export function katakanaToHepburn(input: string, style: 'singable' | 'macron' = 
     const ch = kata[i];
     const next = kata[i + 1] || '';
 
-    // Sokuon (small tsu): double next consonant (ch -> cch)
+    // Sokuon (small tsu): double next consonant (ch -> tch)
     if (ch === 'ッ') {
       const peek2 = kata.slice(i + 1, i + 3);
       const nextChunk = DIGRAPHS[peek2] || MONOGRAPHS[next] || '';
@@ -196,40 +221,40 @@ const PUNCT_MAP: Record<string, string> = {
   '～': '~',
 };
 
+function cleanDictField(value?: string): string {
+  if (!value || value === '*') return '';
+  return value;
+}
+
 function tokenToRomaji(
-  tok: IpadicFeatures,
-  prevTok: IpadicFeatures | null,
-  nextTok: IpadicFeatures | null,
+  tok: JpToken,
+  prevTok: JpToken | null,
+  nextTok: JpToken | null,
   style: 'singable' | 'macron'
 ): string {
-  const surface = tok.surface_form || '';
+  const surface = tok.surface || '';
   if (!surface.trim()) return surface;
 
-  // Map Japanese fullwidth punctuation cleanly to ASCII punctuation
   if (PUNCT_MAP[surface]) return PUNCT_MAP[surface];
 
-  // Keep pure ASCII/Latin words untouched
   if (!JP_CHAR_RE.test(surface)) {
     return surface;
   }
 
-  // Fixed dictionary overrides where `は` is always read `wa`
   if (FIXED_EXPRESSIONS[surface]) {
     const val = FIXED_EXPRESSIONS[surface];
     return style === 'macron' ? applyMacrons(val) : val;
   }
 
-  // Song-lyrics fix: standalone `君` is almost always `kimi` ("you"), only `kun` as a name suffix!
   if (surface === '君') {
     const isNameSuffix =
       prevTok !== null &&
-      prevTok.surface_form.trim() !== '' &&
+      prevTok.surface.trim() !== '' &&
       prevTok.pos === '名詞' &&
-      (prevTok.pos_detail_1 === '固有名詞' || prevTok.pos_detail_2 === '人名');
+      (prevTok.posDetail1 === '固有名詞' || prevTok.posDetail2 === '人名');
     if (!isNameSuffix) return 'kimi';
   }
 
-  // Smart grammatical particle handling!
   if (tok.pos === '助詞') {
     if (surface === 'は') return 'wa';
     if (surface === 'へ') return 'e';
@@ -237,12 +262,12 @@ function tokenToRomaji(
     if (surface === 'っ') return '';
   }
 
-  // Standalone conversational `は` / `へ` / `を` even if mis-tagged at edge of phrase
-  if (surface === 'を') return 'o';
-  if (surface === 'は' && tok.pronunciation === 'ワ') return 'wa';
-  if (surface === 'へ' && tok.pronunciation === 'エ') return 'e';
+  const rawPron = cleanDictField(tok.pronunciation);
 
-  // Common verb/clause-end particle combo (`ではない`, `じゃない`, `とは`, `には`, `それは`, etc.)
+  if (surface === 'を') return 'o';
+  if (surface === 'は' && rawPron === 'ワ') return 'wa';
+  if (surface === 'へ' && rawPron === 'エ') return 'e';
+
   if (surface === 'は' && prevTok) {
     const prevPos = prevTok.pos;
     if (
@@ -254,35 +279,23 @@ function tokenToRomaji(
       prevPos === '動詞' ||
       prevPos === '形容詞'
     ) {
-      // Only treat as `ha` if next/context looks like noun tooth/leaf — otherwise topic marker `wa`!
-      if (tok.pos === '助詞' || tok.pos_detail_1 === '係助詞') return 'wa';
+      if (tok.pos === '助詞' || tok.posDetail1 === '係助詞') return 'wa';
     }
   }
 
-  // Handle `は` right after `ん` / `で` / `に` / `と` / `じゃ` / `て` / `も` / `から` / `まで`
-  if (
-    surface === 'は' &&
-    prevTok &&
-    ['で', 'に', 'と', 'じゃ', 'て', 'も', 'から', 'まで', 'より', 'だけ', 'って', 'なら', 'ほど'].includes(
-      prevTok.surface_form
-    )
-  ) {
+  if (surface === 'は' && prevTok && WA_PREV_SURFACES.has(prevTok.surface)) {
     return 'wa';
   }
 
-  // Avoid `んは` -> `nha` edge cases in greetings
-  if (surface === 'は' && prevTok?.surface_form === 'こんばん') return 'wa';
-  if (surface === 'は' && prevTok?.surface_form === 'こんにち') return 'wa';
+  if (surface === 'は' && prevTok?.surface === 'こんばん') return 'wa';
+  if (surface === 'は' && prevTok?.surface === 'こんにち') return 'wa';
 
-  // Use IPADIC reading (preserves singable `ou`/`ei`!) with surface fallback
-  let kana = tok.reading || tok.pronunciation || surface;
-  // If kuromoji tagged a particle reading as `ハ`/`ヘ`/`ヲ` despite pronunciation `ワ`/`エ`/`オ`:
-  if (tok.pronunciation === 'ワ' && kana === 'ハ') kana = 'ワ';
-  if (tok.pronunciation === 'エ' && kana === 'ヘ') kana = 'エ';
-  if (tok.pronunciation === 'オ' && kana === 'ヲ') kana = 'オ';
+  let kana = cleanDictField(tok.reading) || rawPron || surface;
+  if (rawPron === 'ワ' && kana === 'ハ') kana = 'ワ';
+  if (rawPron === 'エ' && kana === 'ヘ') kana = 'エ';
+  if (rawPron === 'オ' && kana === 'ヲ') kana = 'オ';
 
-  // Context fix for trailing `っ` (sokuon): mark with placeholder `~` so glueRomaji doubles the next consonant!
-  const endsWithSokuon = /[っッ]$/.test(kana) && nextTok !== null && nextTok.surface_form.trim() !== '';
+  const endsWithSokuon = /[っッ]$/.test(kana) && nextTok !== null && nextTok.surface.trim() !== '';
   const bodyKana = endsWithSokuon ? kana.slice(0, -1) : kana;
   if (kana === 'ッ' && !nextTok) return "'";
 
@@ -290,57 +303,40 @@ function tokenToRomaji(
   return endsWithSokuon ? `${converted}\u0000` : converted;
 }
 
-/**
- * Decides whether to glue the current token to the previous token (e.g., verb stem + conjugation suffix)
- * vs putting a readable space between words.
- */
-function shouldAttachToPrev(prev: IpadicFeatures | null, curr: IpadicFeatures): boolean {
+function shouldAttachToPrev(prev: JpToken | null, curr: JpToken): boolean {
   if (!prev) return true;
-  if (!prev.surface_form.trim() || !curr.surface_form.trim()) return true;
-  // Glue punctuation to previous word
-  if (/^[、。！？.,!?;:）)」』…〜～・]+$/.test(curr.surface_form)) return true;
-  // Never glue after opening quotes/parens
-  if (/^[（「『(]+$/.test(prev.surface_form)) return true;
-  // Glue inflectional suffixes, auxiliary verbs, and verb-joining `て/って` — keep `けど/なのに/から/な/に` spaced!
+  if (!prev.surface.trim() || !curr.surface.trim()) return true;
+  if (/^[、。！？.,!?;:）)」』…〜～・]+$/.test(curr.surface)) return true;
+  if (/^[（「『(]+$/.test(prev.surface)) return true;
   if (curr.pos === '助動詞') {
-    if (curr.surface_form === 'な' && prev.pos === '名詞') return false;
+    if (curr.surface === 'な' && prev.pos === '名詞') return false;
     return true;
   }
-  if (curr.pos_detail_1 === '接尾' || curr.pos === '接尾辞') return true;
-  if (curr.pos === '動詞' && curr.pos_detail_1 === '非自立') return true;
-  if (curr.pos === '形容詞' && curr.pos_detail_1 === '非自立') return true;
+  if (curr.posDetail1 === '接尾' || curr.pos === '接尾辞') return true;
+  if (curr.pos === '動詞' && curr.posDetail1 === '非自立') return true;
+  if (curr.pos === '形容詞' && curr.posDetail1 === '非自立') return true;
   if (
     curr.pos === '助詞' &&
-    (curr.surface_form === 'って' ||
-      curr.surface_form === 'て' ||
-      (curr.surface_form === 'で' && prev.pos === '動詞') ||
-      curr.surface_form === 'ちゃ' ||
-      curr.surface_form === 'ちゃう' ||
-      curr.surface_form === 'じゃう')
+    (curr.surface === 'って' ||
+      curr.surface === 'て' ||
+      (curr.surface === 'で' && prev.pos === '動詞') ||
+      curr.surface === 'ちゃ' ||
+      curr.surface === 'ちゃう' ||
+      curr.surface === 'じゃう')
   ) {
     return true;
   }
-  // Keep standalone `に` / `な` / `の` / `けど` / `から` / `ので` spaced for easier lyric reading
-  if (prev.pos === '名詞' && prev.pos_detail_1 === '形容動詞語幹' && curr.surface_form === 'な') return false;
-  if (prev.surface_form === '本当' && curr.surface_form === 'に') return false;
-  // Glue across trailing sokuon (`走っ` + `て` -> `hashitte`, `いっ` + `ちゃう` -> `icchau`)
-  if (/[っッ]$/.test(prev.surface_form)) return true;
-  // Glue prefix (`お`, `ご`, `不`, `無`) to next word
-  if (prev.pos === '接頭詞' || prev.pos_detail_1 === '接頭') return true;
-  // Glue small tsu / sokuon / vowel bar
-  if (/^[っッー]+$/.test(curr.surface_form)) return true;
-  if (/^[っッ]+$/.test(prev.surface_form)) return true;
-  // Glue adjacent Latin characters if kuromoji split them awkwardly
-  if (!JP_CHAR_RE.test(prev.surface_form) && !JP_CHAR_RE.test(curr.surface_form)) return true;
-  // Attach `こん` + `ばんは` / `にちは`
-  if (prev.surface_form === 'こん' || prev.surface_form === 'こんにち' || prev.surface_form === 'こんばん') return true;
-  // Glue common kanji compound nouns if both are single-char noun parts? Keep readable spacing instead.
+  if (prev.pos === '名詞' && prev.posDetail1 === '形容動詞語幹' && curr.surface === 'な') return false;
+  if (prev.surface === '本当' && curr.surface === 'に') return false;
+  if (/[っッ]$/.test(prev.surface)) return true;
+  if (prev.pos === '接頭詞' || prev.posDetail1 === '接頭') return true;
+  if (/^[っッー]+$/.test(curr.surface)) return true;
+  if (/^[っッ]+$/.test(prev.surface)) return true;
+  if (!JP_CHAR_RE.test(prev.surface) && !JP_CHAR_RE.test(curr.surface)) return true;
+  if (prev.surface === 'こん' || prev.surface === 'こんにち' || prev.surface === 'こんばん') return true;
   return false;
 }
 
-/**
- * Joins two romaji chunks smoothly, resolving cross-boundary sokuon (\u0000) and n'.
- */
 function glueRomaji(left: string, right: string): string {
   if (!left) return right.replace(/\u0000/g, '');
   if (!right) return left;
@@ -356,44 +352,54 @@ function glueRomaji(left: string, right: string): string {
   return `${left}${right}`;
 }
 
-export async function romanizeJapaneseLines(
+export function romanizeLinesFromTokens(
   lines: LyricLine[],
+  tokensPerLine: JpToken[][],
   style: 'singable' | 'macron' = 'singable'
-): Promise<LyricLine[]> {
+): LyricLine[] {
   if (!looksLikeJapaneseLines(lines)) return lines;
-  const tokenizer = await getTokenizer();
 
-  return lines.map((line) => {
-    if (!KANA_RE.test(line.text) && !/[\u4e00-\u9faf]/.test(line.text)) return line;
+  return lines.map((line, lineIdx) => {
+    if (!KANA_RE.test(line.text) && !KANJI_RE.test(line.text)) return line;
 
-    const tokens = tokenizer.tokenize(line.text);
+    const tokens = tokensPerLine[lineIdx];
+    if (!tokens || tokens.length === 0) return line;
+
     const tokRomajis: {
       start: number;
       end: number;
       romaji: string;
       attach: boolean;
-      raw: IpadicFeatures;
+      raw: JpToken;
     }[] = [];
+
+    let textCursor = 0;
 
     for (let i = 0; i < tokens.length; i++) {
       const tok = tokens[i];
       const prev = i > 0 ? tokens[i - 1] : null;
       const next = i + 1 < tokens.length ? tokens[i + 1] : null;
-      const start = Math.max(0, (tok.word_position || 1) - 1);
-      const end = start + tok.surface_form.length;
 
-      // Skip pure whitespace tokens (mark next token as spaced!)
-      if (!tok.surface_form.trim()) continue;
+      let start: number;
+      if (typeof tok.wordPosition === 'number' && tok.wordPosition > 0) {
+        start = tok.wordPosition - 1;
+      } else {
+        const found = tok.surface ? line.text.indexOf(tok.surface, textCursor) : -1;
+        start = found >= 0 ? found : textCursor;
+      }
+      const end = start + tok.surface.length;
+      textCursor = Math.max(textCursor, end);
+
+      if (!tok.surface.trim()) continue;
 
       const prevNonSpace = tokRomajis.length > 0 ? tokRomajis[tokRomajis.length - 1].raw : null;
-      const hadWhitespaceBefore = prev !== null && !prev.surface_form.trim();
+      const hadWhitespaceBefore = prev !== null && !prev.surface.trim();
       const romaji = tokenToRomaji(tok, prevNonSpace, next, style);
       const attach = !hadWhitespaceBefore && shouldAttachToPrev(prevNonSpace, tok);
 
       tokRomajis.push({ start, end, romaji, attach, raw: tok });
     }
 
-    // Build full line romanization string
     let full = '';
     for (let i = 0; i < tokRomajis.length; i++) {
       const t = tokRomajis[i];
@@ -408,7 +414,6 @@ export async function romanizeJapaneseLines(
     }
     full = full.replace(/\u0000/g, '').replace(/\s+/g, ' ').replace(/\s+([,.?!])/g, '$1').trim();
 
-    // Build optional word-synced romanizedWords array aligned to original `line.words` timestamps!
     let romanizedWords: LyricWord[] | undefined;
     if (line.words && line.words.length > 0) {
       const mapped: LyricWord[] = [];
@@ -437,11 +442,10 @@ export async function romanizeJapaneseLines(
 
         const chunkRomaji = parts.join(' ').trim();
         if (chunkRomaji) {
-          const trailingSpace = /\s+$/.test(wText) || mapped.length >= 0 ? ' ' : '';
-          mapped.push({ text: chunkRomaji + trailingSpace, startMs: w.startMs, endMs: w.endMs });
+          mapped.push({ text: `${chunkRomaji} `, startMs: w.startMs, endMs: w.endMs });
         }
       }
-      // Resolve cross-word sokuon markers (`困っ` + `た` -> `komat ` + `ta` instead of `koma ` + `ta`!)
+
       for (let mi = 0; mi < mapped.length; mi++) {
         if (mapped[mi].text.includes('\u0000')) {
           const nextFirst = (mapped[mi + 1]?.text || '').trim();
@@ -451,8 +455,8 @@ export async function romanizeJapaneseLines(
           mapped[mi].text = mapped[mi].text.replace(/\u0000/g, doubled);
         }
       }
+
       if (mapped.length > 0) {
-        // Trim trailing space on final word
         mapped[mapped.length - 1].text = mapped[mapped.length - 1].text.trimEnd();
         romanizedWords = mapped;
       }
@@ -464,4 +468,265 @@ export async function romanizeJapaneseLines(
       romanizedWords,
     };
   });
+}
+
+// --- Korean Revised Romanization (mirrors src/shared/hangulRomaji.ts) ---
+
+const INITIALS = [
+  'g', 'kk', 'n', 'd', 'tt', 'r', 'm', 'b', 'pp', 's',
+  'ss', '', 'j', 'jj', 'ch', 'k', 't', 'p', 'h',
+];
+
+const VOWELS = [
+  'a', 'ae', 'ya', 'yae', 'eo', 'e', 'yeo', 'ye', 'o', 'wa',
+  'wae', 'oe', 'yo', 'u', 'wo', 'we', 'wi', 'yu', 'eu', 'ui', 'i',
+];
+
+const FINALS = [
+  '', 'k', 'k', 'k', 'n', 'n', 'n', 't', 'l', 'k', 'm', 'l', 'l', 'l',
+  'p', 'l', 'm', 'p', 'p', 't', 't', 'ng', 't', 't', 'k', 't', 'p', 't',
+];
+
+const SINGLE_LIAISON: Record<number, number> = {
+  1: 0, 2: 1, 4: 2, 7: 3, 8: 5, 16: 6, 17: 7,
+  19: 9, 20: 10, 22: 12, 23: 14, 24: 15, 25: 16, 26: 17,
+};
+
+const DOUBLE_LIAISON: Record<number, [number, number]> = {
+  3: [1, 9], 5: [4, 12], 6: [4, 11], 9: [8, 0], 10: [8, 6],
+  11: [8, 7], 12: [8, 9], 13: [8, 16], 14: [8, 17], 15: [8, 11], 18: [17, 9],
+};
+
+const PALATAL_VOWELS = new Set([2, 6, 12, 17, 20]);
+const K_FINALS = new Set([1, 2, 3, 9, 24]);
+const T_FINALS = new Set([7, 19, 20, 22, 23, 25, 27]);
+const P_FINALS = new Set([14, 17, 18, 26]);
+
+interface DecomposedChar {
+  raw: string;
+  isHangul: boolean;
+  cho: number;
+  jung: number;
+  jong: number;
+}
+
+function decomposeHangulText(text: string): DecomposedChar[] {
+  const out: DecomposedChar[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= HANGUL_BASE && code <= HANGUL_END) {
+      const offset = code - HANGUL_BASE;
+      out.push({
+        raw: text[i],
+        isHangul: true,
+        cho: Math.floor(offset / 588),
+        jung: Math.floor((offset % 588) / 28),
+        jong: offset % 28,
+      });
+    } else {
+      out.push({ raw: text[i], isHangul: false, cho: -1, jung: -1, jong: -1 });
+    }
+  }
+  return out;
+}
+
+function romanizeHangulPerChar(text: string): string[] {
+  const chars = decomposeHangulText(text);
+
+  for (let i = 0; i < chars.length - 1; i++) {
+    const curr = chars[i];
+    const next = chars[i + 1];
+    if (!curr.isHangul || !next.isHangul) continue;
+
+    const jong = curr.jong;
+    const nextCho = next.cho;
+    if (jong === 0) continue;
+
+    if (nextCho === 11 && jong !== 21) {
+      if (jong === 27) {
+        curr.jong = 0;
+        continue;
+      }
+      if (DOUBLE_LIAISON[jong]) {
+        const [remJong, movedCho] = DOUBLE_LIAISON[jong];
+        curr.jong = remJong;
+        next.cho = movedCho === 16 && PALATAL_VOWELS.has(next.jung) ? 14 : movedCho;
+        continue;
+      }
+      if (SINGLE_LIAISON[jong] !== undefined) {
+        let movedCho = SINGLE_LIAISON[jong];
+        if (movedCho === 3 && PALATAL_VOWELS.has(next.jung)) movedCho = 12;
+        else if (movedCho === 16 && PALATAL_VOWELS.has(next.jung)) movedCho = 14;
+        curr.jong = 0;
+        next.cho = movedCho;
+        continue;
+      }
+    }
+
+    if (jong === 27 || jong === 6 || jong === 15) {
+      if (nextCho === 0) {
+        curr.jong = jong === 6 ? 4 : jong === 15 ? 8 : 0;
+        next.cho = 15;
+        continue;
+      }
+      if (nextCho === 3) {
+        curr.jong = jong === 6 ? 4 : jong === 15 ? 8 : 0;
+        next.cho = 16;
+        continue;
+      }
+      if (nextCho === 12) {
+        curr.jong = jong === 6 ? 4 : jong === 15 ? 8 : 0;
+        next.cho = 14;
+        continue;
+      }
+      if (nextCho === 7 && jong === 27) {
+        curr.jong = 0;
+        next.cho = 17;
+        continue;
+      }
+      if (nextCho === 2 && (jong === 6 || jong === 27)) {
+        curr.jong = 4;
+        continue;
+      }
+    }
+
+    if (nextCho === 18) {
+      if (jong === 1 || jong === 2 || jong === 24) { curr.jong = 0; next.cho = 15; continue; }
+      if (jong === 9) { curr.jong = 8; next.cho = 15; continue; }
+      if (jong === 7 || jong === 19 || jong === 20 || jong === 25) { curr.jong = 0; next.cho = 16; continue; }
+      if (jong === 17 || jong === 26) { curr.jong = 0; next.cho = 17; continue; }
+      if (jong === 22 || jong === 23) { curr.jong = 0; next.cho = 14; continue; }
+      if (jong === 11) { curr.jong = 8; next.cho = 17; continue; }
+    }
+
+    if (jong === 4 && nextCho === 5) {
+      curr.jong = 8;
+      continue;
+    }
+    if ((jong === 8 || jong === 15) && nextCho === 2) {
+      curr.jong = 8;
+      next.cho = 5;
+      continue;
+    }
+
+    if (nextCho === 2 || nextCho === 6) {
+      if (K_FINALS.has(jong)) { curr.jong = 21; continue; }
+      if (T_FINALS.has(jong)) { curr.jong = 4; continue; }
+      if (P_FINALS.has(jong)) { curr.jong = 16; continue; }
+    }
+
+    if (nextCho === 5) {
+      if (jong === 21 || jong === 16) { next.cho = 2; continue; }
+      if (K_FINALS.has(jong)) { curr.jong = 21; next.cho = 2; continue; }
+      if (P_FINALS.has(jong)) { curr.jong = 16; next.cho = 2; continue; }
+    }
+  }
+
+  const rendered: string[] = new Array(chars.length);
+  for (let i = 0; i < chars.length; i++) {
+    const curr = chars[i];
+    if (!curr.isHangul) {
+      rendered[i] = curr.raw;
+      continue;
+    }
+    const prev = i > 0 ? chars[i - 1] : null;
+    const isDoubleL = curr.cho === 5 && prev !== null && prev.isHangul && prev.jong === 8;
+    const initial = isDoubleL ? 'l' : INITIALS[curr.cho];
+    rendered[i] = initial + VOWELS[curr.jung] + FINALS[curr.jong];
+  }
+  return rendered;
+}
+
+export function looksLikeKoreanLines(lines: { text: string }[]): boolean {
+  return lines.some((l) => HANGUL_RE.test(l.text));
+}
+
+function romanizeKoreanText(text: string): string {
+  if (!HANGUL_RE.test(text)) return text;
+  return romanizeHangulPerChar(text).join('');
+}
+
+export function romanizeKoreanLines(lines: LyricLine[]): LyricLine[] {
+  if (!looksLikeKoreanLines(lines)) return lines;
+
+  return lines.map((line) => {
+    if (!HANGUL_RE.test(line.text)) return line;
+
+    const charRomaji = romanizeHangulPerChar(line.text);
+    const full = charRomaji.join('').replace(/\s+/g, ' ').trim();
+
+    let romanizedWords: LyricWord[] | undefined;
+    if (line.words && line.words.length > 0) {
+      const mapped: LyricWord[] = [];
+      let cursor = 0;
+      for (const w of line.words) {
+        const wText = w.text;
+        const pos = wText ? line.text.indexOf(wText, cursor) : cursor;
+        const start = pos >= 0 ? pos : cursor;
+        const end = Math.min(charRomaji.length, start + wText.length);
+        cursor = Math.max(cursor, end);
+
+        const slice = charRomaji.slice(start, end).join('');
+        mapped.push({
+          ...w,
+          text: slice || wText,
+        });
+      }
+      if (mapped.length > 0) {
+        romanizedWords = mapped;
+      }
+    }
+
+    return {
+      ...line,
+      romanization: full || line.romanization,
+      romanizedWords,
+    };
+  });
+}
+
+function toJpToken(tok: IpadicFeatures): JpToken {
+  return {
+    surface: tok.surface_form || '',
+    reading: tok.reading || '',
+    pos: tok.pos || '',
+    posDetail1: tok.pos_detail_1 || '',
+    posDetail2: tok.pos_detail_2 || '',
+    pronunciation: tok.pronunciation || '',
+    wordPosition: tok.word_position,
+  };
+}
+
+export async function romanizeJapaneseLines(
+  lines: LyricLine[],
+  style: 'singable' | 'macron' = 'singable'
+): Promise<LyricLine[]> {
+  let out = lines;
+
+  if (looksLikeJapaneseLines(out)) {
+    const tokenizer = await getTokenizer();
+    const tokensPerLine = out.map((line) => {
+      if (!KANA_RE.test(line.text) && !KANJI_RE.test(line.text)) return [];
+      return tokenizer.tokenize(line.text).map(toJpToken);
+    });
+    out = romanizeLinesFromTokens(out, tokensPerLine, style);
+  }
+
+  if (looksLikeKoreanLines(out)) {
+    const koConverted = romanizeKoreanLines(out);
+    out = out.map((line, idx) => {
+      if (!HANGUL_RE.test(line.text)) return line;
+      if (!KANA_RE.test(line.text)) return koConverted[idx];
+      return {
+        ...line,
+        romanization: line.romanization ? romanizeKoreanText(line.romanization) : koConverted[idx].romanization,
+        romanizedWords: line.romanizedWords?.map((w) => ({
+          ...w,
+          text: HANGUL_RE.test(w.text) ? romanizeKoreanText(w.text) : w.text,
+        })),
+      };
+    });
+  }
+
+  return out;
 }

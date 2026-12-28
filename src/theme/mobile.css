@@ -132,6 +132,36 @@ html.kb-open .workspace-body {
     gap: 6px;
   }
 
+  .stage-content-split {
+    gap: 6px;
+  }
+
+  .library-controls-row {
+    gap: 8px;
+  }
+
+  .library-sort-select {
+    flex: 1 1 140px;
+    min-width: 132px;
+  }
+
+  .countdown-pill {
+    padding: 5px 12px;
+    gap: 8px;
+    top: 6px;
+  }
+
+  .countdown-num {
+    font-size: 16px;
+  }
+
+  .combo-badge {
+    top: 34px;
+    right: 8px;
+    padding: 3px 9px;
+    font-size: 11px;
+  }
+
   .stage-header-row {
     flex-direction: row;
     flex-wrap: nowrap;
@@ -379,13 +409,108 @@ html.kb-open .workspace-body {
   }
 
   .stage-root {
-    padding: 6px 8px;
+    padding: 6px 10px;
+    gap: 5px;
+  }
+
+  .stage-header-row {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .stage-title-text {
+    font-size: 15px !important;
+  }
+
+  /* Compact 2-column Stage split for 844×390 landscape phones */
+  .stage-content-split {
+    flex-direction: row;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .stage-ribbon-card {
+    flex: 1.08 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    border-radius: 18px !important;
+  }
+
+  .stage-ribbon-canvas-wrap {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    min-height: 0;
+  }
+
+  .stage-ribbon-canvas-wrap canvas {
+    height: 100% !important;
+    min-height: 120px;
+  }
+
+  .cue-ticker-box {
+    display: none !important;
+  }
+
+  .stage-lyrics-wrap {
+    flex: 1 1 0;
+    min-width: 0;
+    border-radius: 18px;
+    background: rgba(12, 10, 20, 0.28);
+  }
+
+  .stage-lyrics-wrap .lyrics-scroll {
+    padding: 10px 12px !important;
+    gap: 8px !important;
+  }
+
+  .stage-mobile-inline-tuner {
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    padding: 4px 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
     gap: 4px;
   }
 
+  .stage-mobile-inline-tuner > div {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+  }
+
+  .countdown-pill {
+    top: 6px;
+    padding: 4px 10px;
+    gap: 6px;
+  }
+
+  .countdown-num {
+    font-size: 15px;
+  }
+
+  .combo-badge {
+    top: 30px;
+    right: 6px;
+    padding: 2px 8px;
+    font-size: 10.5px;
+  }
+
   .stage-toolbar {
-    padding: 6px 10px;
+    padding: 5px 10px 6px;
     gap: 4px;
     border-radius: 18px;
+  }
+
+  .stage-toolbar-row {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .stage-toolbar-group {
+    flex-wrap: nowrap;
+    gap: 6px;
   }
 }

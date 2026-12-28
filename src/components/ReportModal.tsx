@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { X, Repeat, TrendingUp, Award, Play, Pause } from 'lucide-react';
+import { X, Repeat, TrendingUp, Award, Play, Pause, Share2 } from 'lucide-react';
 import { LineScore, PracticeSession, SongRecord } from '../types';
 import { ShapeBadge } from './ExpressiveShapes';
 import { formatTime } from '../utils/music';
+import { cadenceShareFile, isAndroidApp } from '../platform/cadenceBridge';
 
 interface ReportModalProps {
   song: SongRecord;
@@ -14,35 +15,51 @@ interface ReportModalProps {
 }
 
 export const ReportModal: React.FC<ReportModalProps> = ({ song, session, outputDeviceId, onLoopLine, onClose }) => {
+  const mobile = isAndroidApp();
   const [takeUrl, setTakeUrl] = useState<string | null>(null);
   const [playingTake, setPlayingTake] = useState(false);
-  const [takeAudio, setTakeAudio] = useState<HTMLAudioElement | null>(null);
+  const [shareErr, setShareErr] = useState('');
+  const takeAudioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
+    setTakeUrl(null);
+    setPlayingTake(false);
+    setShareErr('');
     if (session.recordingPath) {
       window.cadence.files.getMediaUrl(session.recordingPath).then(setTakeUrl).catch(() => {});
     }
     return () => {
-      takeAudio?.pause();
+      takeAudioRef.current?.pause();
+      takeAudioRef.current = null;
     };
   }, [session.recordingPath]);
 
   const toggleTake = () => {
     if (!takeUrl) return;
-    if (playingTake && takeAudio) {
-      takeAudio.pause();
+    if (playingTake && takeAudioRef.current) {
+      takeAudioRef.current.pause();
       setPlayingTake(false);
       return;
     }
-    const el = takeAudio || new Audio(takeUrl);
+    const el = takeAudioRef.current || new Audio(takeUrl);
     const elAny = el as HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
     if (typeof elAny.setSinkId === 'function') {
       elAny.setSinkId(!outputDeviceId || outputDeviceId === 'default' ? '' : outputDeviceId).catch(() => {});
     }
     el.onended = () => setPlayingTake(false);
-    setTakeAudio(el);
-    el.play();
+    takeAudioRef.current = el;
+    el.play().catch(() => setPlayingTake(false));
     setPlayingTake(true);
+  };
+
+  const handleShareTake = async () => {
+    if (!session.recordingPath) return;
+    setShareErr('');
+    try {
+      await cadenceShareFile(session.recordingPath, 'audio/*', `${song.title} — Practice Take`);
+    } catch (e: any) {
+      setShareErr(String(e?.message || e || 'Could not share take.'));
+    }
   };
 
   const biasText =
@@ -136,10 +153,18 @@ export const ReportModal: React.FC<ReportModalProps> = ({ song, session, outputD
                   </div>
                 </div>
               </div>
-              <button className="btn-primary" onClick={toggleTake}>
-                {playingTake ? <Pause size={15} /> : <Play size={15} />}
-                {playingTake ? 'Pause Take' : 'Play Take'}
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <button className="btn-primary" onClick={toggleTake}>
+                  {playingTake ? <Pause size={15} /> : <Play size={15} />}
+                  {playingTake ? 'Pause Take' : 'Play Take'}
+                </button>
+                {mobile && session.recordingPath && (
+                  <button className="btn-tonal" onClick={handleShareTake}>
+                    <Share2 size={15} /> Share Take
+                  </button>
+                )}
+              </div>
+              {shareErr && <span className="chip miss" style={{ width: '100%' }}>{shareErr}</span>}
             </div>
           )}
 

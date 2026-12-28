@@ -16,13 +16,22 @@ import {
   RotateCcw,
   X,
   BookOpen,
+  Archive,
+  Upload,
+  Cookie,
+  Languages,
+  ShieldCheck,
 } from 'lucide-react';
 import { AppSettings, AssetProgressEvent, AssetStatusItem, LyricsProviderId, OptionalAssetId, UpdaterStatus } from '../types';
 import {
   cadenceClearCache,
+  cadenceClearCookies,
   cadenceGetCacheBytes,
   cadenceGetMicPermission,
+  cadenceGetYtDlpInfo,
+  cadenceImportCookiesTxt,
   cadenceOpenAppSettings,
+  cadenceUpdateYtDlp,
   isAndroidApp,
 } from '../platform/cadenceBridge';
 import { formatBytes } from '../utils/music';
@@ -35,6 +44,14 @@ interface SettingsViewProps {
 }
 
 const SEED_SWATCHES = ['#a88bff', '#62d9b8', '#ff8fb8', '#68b5ff', '#ffc46b', '#ff7b6b'];
+
+const UI_LANGUAGES: { id: NonNullable<AppSettings['uiLanguage']>; label: string; ready: boolean }[] = [
+  { id: 'en', label: 'English (Active)', ready: true },
+  { id: 'es', label: 'Español (Coming soon)', ready: false },
+  { id: 'ja', label: '日本語 (Coming soon)', ready: false },
+  { id: 'ko', label: '한국어 (Coming soon)', ready: false },
+  { id: 'ru', label: 'Русский (Coming soon)', ready: false },
+];
 
 const PROVIDER_INFO: { id: LyricsProviderId; name: string; desc: string }[] = [
   { id: 'lyricsplus', name: 'LyricsPlus', desc: 'Apple/Spotify/Musixmatch word-synced aggregator mirrors' },
@@ -58,6 +75,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange, 
   const [testingOut, setTestingOut] = useState(false);
   const [assets, setAssets] = useState<AssetStatusItem[]>([]);
   const [updater, setUpdater] = useState<UpdaterStatus | null>(null);
+  const [updatingAssetId, setUpdatingAssetId] = useState<OptionalAssetId | null>(null);
+  const [assetFeedback, setAssetFeedback] = useState<Record<string, { tone: 'hit' | 'primary' | 'miss'; text: string }>>({});
+  const [hasCookies, setHasCookies] = useState<boolean>(Boolean(settings.ytDlpHasCookies));
+  const [cookiesBusy, setCookiesBusy] = useState(false);
+  const [cookiesMsg, setCookiesMsg] = useState<{ tone: 'hit' | 'primary' | 'miss'; text: string } | null>(null);
+  const [backupBusy, setBackupBusy] = useState<'export' | 'import' | null>(null);
+  const [backupMsg, setBackupMsg] = useState<{ tone: 'hit' | 'miss'; text: string } | null>(null);
 
   const loadDevices = useCallback(async () => {
     try {
@@ -70,10 +94,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange, 
   }, []);
 
   useEffect(() => {
+    setHasCookies(Boolean(settings.ytDlpHasCookies));
+  }, [settings.ytDlpHasCookies]);
+
+  useEffect(() => {
     window.cadence.files.getStorageInfo().then(setStorage).catch(() => {});
     if (mobile) {
       cadenceGetCacheBytes().then(setCacheBytes).catch(() => {});
       cadenceGetMicPermission().then(setMicGranted).catch(() => {});
+      cadenceGetYtDlpInfo()
+        .then((info) => {
+          if (!info) return;
+          if (typeof info.hasCookies === 'boolean') setHasCookies(info.hasCookies);
+          setAssets((prev) =>
+            prev.map((a) =>
+              a.id !== 'ytdlp'
+                ? a
+                : {
+                    ...a,
+                    version: info.version || a.version,
+                    actualBytes: info.sizeBytes && info.sizeBytes > 0 ? info.sizeBytes : a.actualBytes,
+                  }
+            )
+          );
+        })
+        .catch(() => {});
     }
     window.cadence.assets.list().then(setAssets).catch(() => {});
     window.cadence.updater.getStatus().then(setUpdater).catch(() => {});
@@ -151,6 +196,139 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange, 
         ...patch,
       },
     });
+  };
+
+  const ytDlpChannel: 'stable' | 'nightly' = settings.ytDlpChannel || (mobile ? 'nightly' : 'stable');
+
+  const handleUpdateAsset = async (optId: OptionalAssetId) => {
+    setUpdatingAssetId(optId);
+    setAssetFeedback((prev) => {
+      const next = { ...prev };
+      delete next[optId];
+      return next;
+    });
+    setAssets((prev) => prev.map((a) => (a.id === optId ? { ...a, error: undefined } : a)));
+    try {
+      if (mobile && optId === 'ytdlp') {
+        const res = await cadenceUpdateYtDlp(ytDlpChannel);
+        const refreshed = await window.cadence.assets.list().catch(() => null);
+        if (refreshed) {
+          setAssets(
+            refreshed.map((a) =>
+              a.id !== 'ytdlp'
+                ? a
+                : {
+                    ...a,
+                    version: res?.version || a.version,
+                    actualBytes: res?.sizeBytes && res.sizeBytes > 0 ? res.sizeBytes : a.actualBytes,
+                  }
+            )
+          );
+        } else if (res?.version || (res?.sizeBytes && res.sizeBytes > 0)) {
+          setAssets((prev) =>
+            prev.map((a) =>
+              a.id !== 'ytdlp'
+                ? a
+                : {
+                    ...a,
+                    version: res.version || a.version,
+                    actualBytes: res.sizeBytes && res.sizeBytes > 0 ? res.sizeBytes : a.actualBytes,
+                  }
+            )
+          );
+        }
+        const statusStr = String(res?.status || '');
+        const isAlready = /already|up[_-]?to[_-]?date|current/i.test(statusStr);
+        const verTag = res?.version ? ` (${res.version})` : '';
+        setAssetFeedback((prev) => ({
+          ...prev,
+          [optId]: isAlready
+            ? { tone: 'primary', text: `Already up to date${verTag}` }
+            : { tone: 'hit', text: `Updated!${verTag}` },
+        }));
+      } else {
+        const nextAssets = await window.cadence.assets.download(optId);
+        setAssets(nextAssets);
+        setAssetFeedback((prev) => ({
+          ...prev,
+          [optId]: { tone: 'hit', text: 'Updated!' },
+        }));
+      }
+    } catch (e: any) {
+      const msg = String(e?.message || e || 'Update failed.');
+      setAssetFeedback((prev) => ({
+        ...prev,
+        [optId]: { tone: 'miss', text: msg },
+      }));
+    } finally {
+      setUpdatingAssetId(null);
+    }
+  };
+
+  const handleImportCookies = async () => {
+    setCookiesBusy(true);
+    setCookiesMsg(null);
+    try {
+      const res = await cadenceImportCookiesTxt();
+      if (res?.imported) {
+        setHasCookies(true);
+        onChange({ ...settings, ytDlpHasCookies: true });
+        setCookiesMsg({ tone: 'hit', text: `Imported ${res.name || 'cookies.txt'} for YouTube.` });
+      }
+    } catch (e: any) {
+      setCookiesMsg({ tone: 'miss', text: String(e?.message || e || 'Could not import cookies.txt.') });
+    } finally {
+      setCookiesBusy(false);
+    }
+  };
+
+  const handleClearCookies = async () => {
+    setCookiesBusy(true);
+    setCookiesMsg(null);
+    try {
+      await cadenceClearCookies();
+      setHasCookies(false);
+      onChange({ ...settings, ytDlpHasCookies: false });
+      setCookiesMsg({ tone: 'primary', text: 'Cleared yt-dlp cookies.' });
+    } catch (e: any) {
+      setCookiesMsg({ tone: 'miss', text: String(e?.message || e || 'Could not clear cookies.') });
+    } finally {
+      setCookiesBusy(false);
+    }
+  };
+
+  const handleExportBackup = async () => {
+    setBackupBusy('export');
+    setBackupMsg(null);
+    try {
+      const saved = await window.cadence.library.exportBackup();
+      if (saved) {
+        setBackupMsg({ tone: 'hit', text: `Exported backup: ${saved}` });
+      }
+    } catch (e: any) {
+      setBackupMsg({ tone: 'miss', text: String(e?.message || e || 'Backup export failed.') });
+    } finally {
+      setBackupBusy(null);
+    }
+  };
+
+  const handleImportBackup = async () => {
+    setBackupBusy('import');
+    setBackupMsg(null);
+    try {
+      const res = await window.cadence.library.importBackup();
+      if (res) {
+        setBackupMsg({
+          tone: 'hit',
+          text: `Restored ${res.songs} song(s), ${res.playlists} playlist(s), ${res.sessions} session(s).`,
+        });
+        window.cadence.files.getStorageInfo().then(setStorage).catch(() => {});
+      }
+    } catch (e: any) {
+      setBackupMsg({ tone: 'miss', text: String(e?.message || e || 'Backup import failed.') });
+    } finally {
+      setBackupBusy(null);
+    }
   };
 
   return (
@@ -383,6 +561,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange, 
             })}
           </div>
         </div>
+
+        <div style={{ height: 1, background: 'var(--md-glass-border)', margin: '2px 0' }} />
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+          <div>
+            <div style={{ fontSize: 14, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 7 }}>
+              <Languages size={16} color="var(--md-primary)" /> UI Language
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+              English is active · extensible i18n catalog ready for future locales
+            </div>
+          </div>
+          <select
+            className="m3-select"
+            style={{ width: 'auto', minWidth: 210 }}
+            value={settings.uiLanguage || 'en'}
+            onChange={(e) => onChange({ ...settings, uiLanguage: e.target.value as AppSettings['uiLanguage'] })}
+          >
+            {UI_LANGUAGES.map((lang) => (
+              <option key={lang.id} value={lang.id} disabled={!lang.ready}>
+                {lang.label}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {/* Scoring Tolerance */}
@@ -470,7 +673,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange, 
             <div style={{ fontSize: 14, fontWeight: 700 }}>Auto-Romanize Japanese Lyrics</div>
             <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
               {mobile
-                ? 'Lightweight offline kana-to-romaji converter (hiragana & katakana).'
+                ? 'Offline morphological analyzer (handles は→wa, へ→e, を→o, kanji via Kuromoji & Korean).'
                 : 'Offline morphological analyzer (handles は→wa, へ→e, を→o, kanji & word timing automatically)'}
             </div>
           </div>
@@ -499,6 +702,60 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange, 
               {settings.autoRomanizeJapanese !== false ? 'ON' : 'OFF'}
             </button>
           </div>
+        </div>
+
+        <div style={{ height: 1, background: 'var(--md-glass-border)', margin: '2px 0' }} />
+
+        <div style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', color: 'var(--md-on-surface-variant)' }}>
+          Stage &amp; Practice Preferences
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+          <div>
+            <div style={{ fontSize: 14, fontWeight: 700 }}>Pre-Song Countdown (3·2·1)</div>
+            <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+              Show a 3·2·1 cue before the first lyric line and after long instrumental breaks
+            </div>
+          </div>
+          <button
+            className={`connected-btn ${settings.countdownEnabled !== false ? 'active' : ''}`}
+            style={{ borderRadius: 99, padding: '8px 18px' }}
+            onClick={() => onChange({ ...settings, countdownEnabled: settings.countdownEnabled === false })}
+          >
+            {settings.countdownEnabled !== false ? 'ON' : 'OFF'}
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+          <div>
+            <div style={{ fontSize: 14, fontWeight: 700 }}>Pitch Ribbon Combo Effects</div>
+            <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+              Celebrate golden notes and sustained in-tune streaks (auto-paused in Lite graphics)
+            </div>
+          </div>
+          <button
+            className={`connected-btn ${settings.showComboEffects !== false ? 'active' : ''}`}
+            style={{ borderRadius: 99, padding: '8px 18px' }}
+            onClick={() => onChange({ ...settings, showComboEffects: settings.showComboEffects === false })}
+          >
+            {settings.showComboEffects !== false ? 'ON' : 'OFF'}
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+          <div>
+            <div style={{ fontSize: 14, fontWeight: 700 }}>Show Lyrics Translations</div>
+            <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+              Display translated lyric subtitles on Stage when available from the provider
+            </div>
+          </div>
+          <button
+            className={`connected-btn ${settings.showTranslation !== false ? 'active' : ''}`}
+            style={{ borderRadius: 99, padding: '8px 18px' }}
+            onClick={() => onChange({ ...settings, showTranslation: settings.showTranslation === false })}
+          >
+            {settings.showTranslation !== false ? 'ON' : 'OFF'}
+          </button>
         </div>
       </div>
 
@@ -664,6 +921,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange, 
           {assets.map((item) => {
             const isOptional = item.id !== 'swiftf0';
             const optId = item.id as OptionalAssetId;
+            const displayBytes = item.actualBytes ?? item.sizeBytes ?? 0;
+            const isUpdatingThis = isOptional && updatingAssetId === optId;
+            const feedback = assetFeedback[item.id];
+            const isAndroidYtDlp = mobile && item.id === 'ytdlp';
             return (
               <div
                 key={item.id}
@@ -674,7 +935,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange, 
                   border: '1px solid var(--md-glass-border)',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: 8,
+                  gap: 10,
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
@@ -688,9 +949,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange, 
                             ? 'Installed'
                             : 'Not installed'}
                       </span>
-                      <span style={{ fontSize: 11, color: 'var(--md-on-surface-variant)' }}>
-                        {formatBytes(item.actualBytes ?? item.sizeBytes)}
-                      </span>
+                      {item.version && (
+                        <span className="chip primary tabular">{item.version}</span>
+                      )}
+                      {isUpdatingThis ? (
+                        <span style={{ fontSize: 11, color: 'var(--md-on-surface-variant)' }}>Updating…</span>
+                      ) : displayBytes > 0 ? (
+                        <span style={{ fontSize: 11, color: 'var(--md-on-surface-variant)' }}>
+                          {formatBytes(displayBytes)}
+                        </span>
+                      ) : null}
                     </div>
                     <div style={{ fontSize: 11.5, color: 'var(--md-on-surface-variant)', marginTop: 3 }}>
                       {item.description}
@@ -710,6 +978,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange, 
                       <button
                         className="btn-primary"
                         style={{ padding: '7px 14px', fontSize: 12 }}
+                        disabled={isUpdatingThis}
                         onClick={() =>
                           window.cadence.assets.download(optId).then(setAssets).catch((e) =>
                             setAssets((prev) =>
@@ -725,15 +994,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange, 
                       <button
                         className="btn-glass"
                         style={{ padding: '7px 12px', fontSize: 12 }}
-                        onClick={() =>
-                          window.cadence.assets.download(optId).then(setAssets).catch((e) =>
-                            setAssets((prev) =>
-                              prev.map((a) => (a.id === optId ? { ...a, error: String(e?.message || e) } : a))
-                            )
-                          )
-                        }
+                        disabled={isUpdatingThis}
+                        onClick={() => handleUpdateAsset(optId)}
                       >
-                        <RefreshCw size={13} /> Update
+                        {isUpdatingThis ? (
+                          <>
+                            <Loader2 size={13} className="spin-slow" /> Updating…
+                          </>
+                        ) : (
+                          <>
+                            <RefreshCw size={13} /> Update
+                          </>
+                        )}
                       </button>
                     )}
                     {isOptional && !item.downloading && item.removable && (
@@ -741,6 +1013,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange, 
                         className="btn-glass"
                         style={{ padding: '7px 10px', fontSize: 12, color: 'var(--pitch-miss)' }}
                         title="Delete downloaded file"
+                        disabled={isUpdatingThis}
                         onClick={() => window.cadence.assets.remove(optId).then(setAssets).catch(() => {})}
                       >
                         <Trash2 size={13} />
@@ -748,6 +1021,70 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange, 
                     )}
                   </div>
                 </div>
+                {isAndroidYtDlp && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 8, borderTop: '1px solid var(--md-glass-border)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                      <div>
+                        <div style={{ fontSize: 12.5, fontWeight: 700 }}>yt-dlp Update Channel</div>
+                        <div style={{ fontSize: 11, color: 'var(--md-on-surface-variant)' }}>
+                          Nightly gets faster fixes when YouTube changes stream signatures
+                        </div>
+                      </div>
+                      <div className="connected-group">
+                        {(['stable', 'nightly'] as const).map((ch) => (
+                          <button
+                            key={ch}
+                            className={`connected-btn ${ytDlpChannel === ch ? 'active' : ''}`}
+                            style={{ textTransform: 'capitalize' }}
+                            disabled={isUpdatingThis}
+                            onClick={() => onChange({ ...settings, ytDlpChannel: ch })}
+                          >
+                            {ch}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                      <div>
+                        <div style={{ fontSize: 12.5, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <Cookie size={14} color="var(--md-tertiary)" /> YouTube Cookies (Optional)
+                          <span className={`chip ${hasCookies ? 'hit' : ''}`}>
+                            {hasCookies ? 'Cookies loaded' : 'None'}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 11, color: 'var(--md-on-surface-variant)' }}>
+                          Import a Netscape cookies.txt file to bypass &ldquo;Sign in to confirm you&apos;re not a bot&rdquo;
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <button
+                          className="btn-glass"
+                          style={{ padding: '7px 12px', fontSize: 12 }}
+                          disabled={cookiesBusy}
+                          onClick={handleImportCookies}
+                        >
+                          <Upload size={13} /> Import cookies.txt
+                        </button>
+                        {hasCookies && (
+                          <button
+                            className="btn-glass"
+                            style={{ padding: '7px 12px', fontSize: 12, color: 'var(--pitch-miss)' }}
+                            disabled={cookiesBusy}
+                            onClick={handleClearCookies}
+                          >
+                            <Trash2 size={13} /> Clear cookies
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {cookiesMsg && (
+                      <span className={`chip ${cookiesMsg.tone}`} style={{ alignSelf: 'flex-start', whiteSpace: 'normal' }}>
+                        {cookiesMsg.text}
+                      </span>
+                    )}
+                  </div>
+                )}
                 {item.downloading && (
                   <div style={{ height: 6, borderRadius: 99, background: 'var(--md-surface-highest)', overflow: 'hidden' }}>
                     <div
@@ -761,7 +1098,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange, 
                     />
                   </div>
                 )}
-                {item.error && <span style={{ fontSize: 11.5, color: 'var(--pitch-miss)' }}>{item.error}</span>}
+                {feedback && (
+                  <span
+                    className={`chip ${feedback.tone}`}
+                    style={{ alignSelf: 'flex-start', whiteSpace: 'normal', wordBreak: 'break-word' }}
+                  >
+                    {feedback.text}
+                  </span>
+                )}
+                {!feedback && item.error && (
+                  <span style={{ fontSize: 11.5, color: 'var(--pitch-miss)', wordBreak: 'break-word' }}>{item.error}</span>
+                )}
               </div>
             );
           })}
@@ -772,13 +1119,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange, 
       <div className="expressive-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
           <div>
-            <strong style={{ fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <strong style={{ fontSize: 15, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <Sparkles size={16} color="var(--md-tertiary)" /> Cadence Updates
-              <span className="chip primary tabular">v{updater?.currentVersion || '0.1.0'}</span>
+              <span className="chip primary tabular">v{updater?.currentVersion || '0.1.2'}</span>
+              {mobile && (
+                <span
+                  className={`chip ${updater?.sha256 ? 'primary' : ''}`}
+                  title={
+                    updater?.sha256
+                      ? `Published GitHub Release SHA-256: ${updater.sha256} (displayed for reference; not yet verified in-app on install)`
+                      : 'SHA-256 digest is listed when published on GitHub Releases (not yet verified in-app on install)'
+                  }
+                >
+                  <ShieldCheck size={12} /> {updater?.sha256 ? 'SHA-256 digest' : 'SHA-256 digest (if published)'}
+                </span>
+              )}
             </strong>
             <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)', marginTop: 4 }}>
               {updater?.status === 'dev' && (mobile ? 'Updates are delivered as Android APKs via GitHub Releases.' : 'Auto-updates are active in installed Windows builds (Velopack).')}
-              {updater?.status === 'idle' && 'Checks GitHub Releases automatically on launch.'}
+              {updater?.status === 'idle' && (mobile ? 'Checks GitHub Releases automatically; SHA-256 digest is listed when published.' : 'Checks GitHub Releases automatically on launch.')}
               {updater?.status === 'checking' && 'Checking GitHub Releases for updates…'}
               {updater?.status === 'up-to-date' && 'You are running the latest release.'}
               {updater?.status === 'available' && `Version v${updater.availableVersion} is available.`}
@@ -828,6 +1187,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange, 
               }}
             />
           </div>
+        )}
+      </div>
+
+      {/* Library Backup & Restore */}
+      <div className="expressive-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+          <div>
+            <strong style={{ fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Archive size={16} color="var(--md-primary)" /> Library Backup &amp; Restore
+              <span className="chip">.cadence</span>
+            </strong>
+            <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)', marginTop: 4 }}>
+              Export songs, playlists, lyrics, and practice history to a single JSON backup. Imports merge non-destructively.
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              className="btn-tonal"
+              disabled={backupBusy !== null}
+              onClick={handleExportBackup}
+            >
+              {backupBusy === 'export' ? <Loader2 size={14} className="spin-slow" /> : <Download size={14} />}
+              {backupBusy === 'export' ? 'Exporting…' : 'Export Backup'}
+            </button>
+            <button
+              className="btn-glass"
+              disabled={backupBusy !== null}
+              onClick={handleImportBackup}
+            >
+              {backupBusy === 'import' ? <Loader2 size={14} className="spin-slow" /> : <Upload size={14} />}
+              {backupBusy === 'import' ? 'Importing…' : 'Import Backup'}
+            </button>
+          </div>
+        </div>
+        {backupMsg && (
+          <span className={`chip ${backupMsg.tone}`} style={{ alignSelf: 'flex-start', whiteSpace: 'normal' }}>
+            {backupMsg.text}
+          </span>
         )}
       </div>
 

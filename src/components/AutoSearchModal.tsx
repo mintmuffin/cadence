@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Search, X, Sparkles, CheckCircle2, Music, Disc3, FileMusic, Wand2 } from 'lucide-react';
+import { Search, X, Sparkles, CheckCircle2, Music, Disc3, FileMusic, Wand2, Copy, Check } from 'lucide-react';
 import { AutoSearchResult, LyricDoc, OnlineKaraokeHit, SongRecord, YtCandidate } from '../types';
 import { audioEngine } from '../audio/audioEngine';
 import { runSmartPhaseInversion } from '../audio/phaseInvert';
@@ -46,6 +46,28 @@ export const AutoSearchModal: React.FC<AutoSearchModalProps> = ({
   const [stepMsg, setStepMsg] = useState('');
   const [pct, setPct] = useState(0);
   const [error, setError] = useState('');
+  const [copiedError, setCopiedError] = useState(false);
+
+  const handleCopyError = async () => {
+    if (!error) return;
+    try {
+      await navigator.clipboard.writeText(error);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = error;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+      } finally {
+        document.body.removeChild(ta);
+      }
+    }
+    setCopiedError(true);
+    window.setTimeout(() => setCopiedError(false), 2000);
+  };
 
   // Live download progress from Android NewPipe / yt-dlp
   useEffect(() => {
@@ -344,9 +366,29 @@ export const AutoSearchModal: React.FC<AutoSearchModalProps> = ({
                 lineHeight: 1.45,
                 whiteSpace: 'pre-wrap',
                 wordBreak: 'break-word',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
               }}
             >
-              {error}
+              <div>{error}</div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="btn-glass"
+                  style={{
+                    padding: '5px 11px',
+                    minHeight: 30,
+                    fontSize: 11.5,
+                    borderColor: 'rgba(255, 123, 148, 0.38)',
+                    color: copiedError ? 'var(--pitch-hit)' : 'var(--md-on-surface)',
+                  }}
+                  onClick={handleCopyError}
+                >
+                  {copiedError ? <Check size={13} /> : <Copy size={13} />}
+                  {copiedError ? 'Copied!' : 'Copy Error'}
+                </button>
+              </div>
             </div>
           )}
 

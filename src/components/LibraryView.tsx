@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -14,8 +14,13 @@ import {
   X,
   Upload,
   Wand2,
+  ListMusic,
+  ListPlus,
+  BarChart3,
+  Check,
+  FolderPlus,
 } from 'lucide-react';
-import { SongRecord } from '../types';
+import { Playlist, PracticeSession, SongRecord } from '../types';
 import { audioEngine } from '../audio/audioEngine';
 import { runSmartPhaseInversion } from '../audio/phaseInvert';
 import { extractMelodyFromAcapella } from '../audio/yin';
@@ -28,9 +33,17 @@ import { isAndroidApp } from '../platform/cadenceBridge';
 interface LibraryViewProps {
   songs: SongRecord[];
   activeSongId: string;
+  playlists?: Playlist[];
+  sessions?: PracticeSession[];
+  queueIds?: string[];
   onSelectSong: (song: SongRecord) => void;
   onSaveSong: (song: SongRecord) => Promise<void>;
   onDeleteSong: (songId: string) => Promise<void>;
+  onSavePlaylist?: (playlist: Playlist) => Promise<void>;
+  onDeletePlaylist?: (playlistId: string) => Promise<void>;
+  onToggleQueue?: (song: SongRecord) => void;
+  onClearQueue?: () => void;
+  onOpenStats?: (song: SongRecord) => void;
   onOpenLyrics: (song: SongRecord) => void;
   onOpenSyncLab: (song: SongRecord) => void;
   showAddModal: boolean;
@@ -41,12 +54,22 @@ interface LibraryViewProps {
   pitchEngine: 'fcpe' | 'swiftf0';
 }
 
+type SortKey = 'recent' | 'best' | 'alpha' | 'mostSung';
+
 export const LibraryView: React.FC<LibraryViewProps> = ({
   songs,
   activeSongId,
+  playlists = [],
+  sessions = [],
+  queueIds = [],
   onSelectSong,
   onSaveSong,
   onDeleteSong,
+  onSavePlaylist,
+  onDeletePlaylist,
+  onToggleQueue,
+  onClearQueue,
+  onOpenStats,
   onOpenLyrics,
   onOpenSyncLab,
   showAddModal,
@@ -58,7 +81,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 }) => {
   const mobile = isAndroidApp();
   const [filterText, setFilterText] = useState('');
+  const [sortBy, setSortBy] = useState<SortKey>('recent');
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string>('all');
   const [confirmDelete, setConfirmDelete] = useState<SongRecord | null>(null);
+  const [confirmDeletePlaylist, setConfirmDeletePlaylist] = useState<Playlist | null>(null);
+  const [showCreatePlaylist, setShowCreatePlaylist] = useState(false);
+  const [newPlaylistName, setNewPlaylistName] = useState('');
+  const [playlistModalSong, setPlaylistModalSong] = useState<SongRecord | null>(null);
 
   // Add song wizard state
   const [title, setTitle] = useState('');
@@ -317,18 +346,92 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     }
   };
 
-  const visibleSongs = filterText.trim()
-    ? songs.filter((s) => `${s.title} ${s.artist}`.toLowerCase().includes(filterText.trim().toLowerCase()))
-    : songs;
+  // Reset active playlist filter if that playlist was removed
+  useEffect(() => {
+    if (selectedPlaylistId !== 'all' && !playlists.some((p) => p.id === selectedPlaylistId)) {
+      setSelectedPlaylistId('all');
+    }
+  }, [playlists, selectedPlaylistId]);
+
+  const statsBySong = useMemo(() => {
+    const map = new Map<string, { bestScore: number; count: number }>();
+    for (const s of sessions) {
+      const cur = map.get(s.songId) || { bestScore: 0, count: 0 };
+      cur.count += 1;
+      if (s.overallScore > cur.bestScore) cur.bestScore = s.overallScore;
+      map.set(s.songId, cur);
+    }
+    return map;
+  }, [sessions]);
+
+  const selectedPlaylist = playlists.find((p) => p.id === selectedPlaylistId) || null;
+
+  const visibleSongs = useMemo(() => {
+    const term = filterText.trim().toLowerCase();
+    const list = songs.filter((s) => {
+      if (selectedPlaylist && !selectedPlaylist.songIds.includes(s.id)) return false;
+      if (!term) return true;
+      return `${s.title} ${s.artist}`.toLowerCase().includes(term);
+    });
+    const sorted = [...list];
+    sorted.sort((a, b) => {
+      const sa = statsBySong.get(a.id);
+      const sb = statsBySong.get(b.id);
+      if (sortBy === 'alpha') {
+        return a.title.localeCompare(b.title);
+      }
+      if (sortBy === 'best') {
+        const ba = sa ? sa.bestScore : (a.bestScore ?? 0);
+        const bb = sb ? sb.bestScore : (b.bestScore ?? 0);
+        if (bb !== ba) return bb - ba;
+        return a.title.localeCompare(b.title);
+      }
+      if (sortBy === 'mostSung') {
+        const ca = Math.max(sa?.count ?? 0, a.practiceCount ?? 0);
+        const cb = Math.max(sb?.count ?? 0, b.practiceCount ?? 0);
+        if (cb !== ca) return cb - ca;
+        return b.updatedAt - a.updatedAt;
+      }
+      // recent
+      return b.updatedAt - a.updatedAt;
+    });
+    return sorted;
+  }, [songs, selectedPlaylist, filterText, sortBy, statsBySong]);
+
+  const handleCreatePlaylist = async () => {
+    const clean = newPlaylistName.trim();
+    if (!clean || !onSavePlaylist) return;
+    const now = Date.now();
+    const created: Playlist = {
+      id: uid('pl'),
+      name: clean,
+      songIds: playlistModalSong ? [playlistModalSong.id] : [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    await onSavePlaylist(created);
+    setNewPlaylistName('');
+    setShowCreatePlaylist(false);
+    if (!playlistModalSong) {
+      setSelectedPlaylistId(created.id);
+    }
+  };
+
+  const handleToggleSongInPlaylist = async (pl: Playlist, songId: string) => {
+    if (!onSavePlaylist) return;
+    const exists = pl.songIds.includes(songId);
+    const nextIds = exists ? pl.songIds.filter((id) => id !== songId) : [...pl.songIds, songId];
+    await onSavePlaylist({ ...pl, songIds: nextIds, updatedAt: Date.now() });
+  };
 
   return (
-    <div className="scroll-area" style={{ display: 'flex', flexDirection: 'column', gap: mobile ? 14 : 24 }}>
+    <div className="scroll-area" style={{ display: 'flex', flexDirection: 'column', gap: mobile ? 14 : 20 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 12 }}>
         <div>
           <h1 style={{ margin: 0, fontSize: 34, fontWeight: 800, letterSpacing: '-0.03em' }}>Your Song Library</h1>
           {!mobile && (
             <p style={{ margin: '6px 0 0', fontSize: 15, color: 'var(--md-on-surface-variant)' }}>
-              Pair songs with instrumentals for automatic phase-inverted guides, or drop in UltraStar / MIDI notes.
+              Pair songs with instrumentals for automatic phase-inverted guides, organize setlists, or drop in UltraStar / MIDI notes.
             </p>
           )}
         </div>
@@ -348,20 +451,110 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
       </div>
 
-      {songs.length > 2 && (
-        <input
-          className="m3-input"
-          placeholder="Filter library by title or artist…"
-          value={filterText}
-          onChange={(e) => setFilterText(e.target.value)}
-        />
+      {/* Playlists / Setlists Chip Bar */}
+      {(onSavePlaylist || playlists.length > 0 || queueIds.length > 0) && (
+        <div className="playlist-bar" role="tablist" aria-label="Playlists">
+          <button
+            type="button"
+            className={`playlist-chip ${selectedPlaylistId === 'all' ? 'active' : ''}`}
+            onClick={() => setSelectedPlaylistId('all')}
+          >
+            All Songs <span className="tabular playlist-count">{songs.length}</span>
+          </button>
+          {playlists.map((pl) => {
+            const active = selectedPlaylistId === pl.id;
+            const liveCount = pl.songIds.filter((id) => songs.some((s) => s.id === id)).length;
+            return (
+              <div key={pl.id} className={`playlist-chip-wrap ${active ? 'active' : ''}`}>
+                <button
+                  type="button"
+                  className={`playlist-chip ${active ? 'active' : ''}`}
+                  onClick={() => setSelectedPlaylistId(pl.id)}
+                >
+                  <ListMusic size={12} />
+                  <span>{pl.name}</span>
+                  <span className="tabular playlist-count">{liveCount}</span>
+                </button>
+                {active && onDeletePlaylist && (
+                  <button
+                    type="button"
+                    className="playlist-chip-del"
+                    title={`Delete playlist "${pl.name}"`}
+                    onClick={() => setConfirmDeletePlaylist(pl)}
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+          {onSavePlaylist && (
+            <button
+              type="button"
+              className="playlist-chip create"
+              onClick={() => {
+                setNewPlaylistName('');
+                setShowCreatePlaylist(true);
+              }}
+            >
+              <FolderPlus size={13} /> Create Playlist
+            </button>
+          )}
+          {queueIds.length > 0 && (
+            <div className="playlist-queue-pill">
+              <ListPlus size={12} />
+              <span className="tabular">Up Next: {queueIds.length}</span>
+              {onClearQueue && (
+                <button type="button" className="playlist-chip-del" title="Clear queue" onClick={onClearQueue}>
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Filter + Sort Row */}
+      {songs.length > 1 && (
+        <div className="library-controls-row">
+          <input
+            className="m3-input"
+            style={{ flex: 1, minWidth: 160 }}
+            placeholder="Filter library by title or artist…"
+            value={filterText}
+            onChange={(e) => setFilterText(e.target.value)}
+          />
+          <select
+            className="m3-select library-sort-select"
+            aria-label="Sort songs"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as SortKey)}
+          >
+            <option value="recent">Sort: Recent</option>
+            <option value="best">Sort: Best Score</option>
+            <option value="alpha">Sort: A–Z</option>
+            <option value="mostSung">Sort: Most Sung</option>
+          </select>
+        </div>
       )}
 
       {/* Song Grid */}
+      {visibleSongs.length === 0 ? (
+        <div className="expressive-card" style={{ textAlign: 'center', padding: 34, color: 'var(--md-on-surface-variant)' }}>
+          {selectedPlaylist
+            ? `No songs in "${selectedPlaylist.name}" yet — tap the Playlist icon on any song card to add it.`
+            : 'No songs match your filter.'}
+        </div>
+      ) : (
       <div className="song-grid">
         {visibleSongs.map((song) => {
           const isCurrent = song.id === activeSongId;
           const cover = song.coverDataUrl || song.coverUrl;
+          const qIdx = queueIds.indexOf(song.id);
+          const isQueued = qIdx >= 0;
+          const songStats = statsBySong.get(song.id);
+          const displayBest = songStats ? Math.round(songStats.bestScore) : song.bestScore ? Math.round(song.bestScore) : null;
+          const memberCount = playlists.filter((p) => p.songIds.includes(song.id)).length;
           return (
             <div
               key={song.id}
@@ -393,6 +586,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </div>
                   <div style={{ fontSize: 13, color: 'var(--md-on-surface-variant)', marginTop: 2 }}>
                     {song.artist} · <span className="tabular">{formatTime(song.durationSec)}</span>
+                    {displayBest !== null && (
+                      <> · <span className="tabular" style={{ color: 'var(--pitch-hit)', fontWeight: 700 }}>Best {displayBest}</span></>
+                    )}
                   </div>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
                     {song.guideSource === 'hybrid-mdx' && (
@@ -432,9 +628,41 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               </div>
 
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button className="btn-primary" style={{ flex: 1, padding: '9px 14px', fontSize: 13 }} onClick={() => onSelectSong(song)}>
+                <button className="btn-primary" style={{ flex: 1, minWidth: 88, padding: '9px 14px', fontSize: 13 }} onClick={() => onSelectSong(song)}>
                   <Play size={14} fill="currentColor" /> Sing
                 </button>
+                {onToggleQueue && (
+                  <button
+                    className={`btn-glass ${isQueued ? 'active' : ''}`}
+                    style={{ padding: '9px 11px', fontSize: 12 }}
+                    onClick={() => onToggleQueue(song)}
+                    title={isQueued ? `Remove from queue (#${qIdx + 1})` : 'Add to Up Next queue'}
+                  >
+                    {isQueued ? <Check size={13} /> : <ListPlus size={14} />}
+                    {isQueued ? `#${qIdx + 1}` : '+ Queue'}
+                  </button>
+                )}
+                {onOpenStats && (
+                  <button
+                    className="btn-glass"
+                    style={{ padding: '9px 11px', fontSize: 12 }}
+                    onClick={() => onOpenStats(song)}
+                    title="Song Stats & History"
+                  >
+                    <BarChart3 size={14} />
+                  </button>
+                )}
+                {onSavePlaylist && (
+                  <button
+                    className={`btn-glass ${memberCount > 0 ? 'active' : ''}`}
+                    style={{ padding: '9px 11px', fontSize: 12 }}
+                    onClick={() => setPlaylistModalSong(song)}
+                    title="Add / remove from playlists"
+                  >
+                    <ListMusic size={14} />
+                    {memberCount > 0 ? memberCount : ''}
+                  </button>
+                )}
                 <button className="btn-glass" style={{ padding: '9px 12px', fontSize: 12 }} onClick={() => onOpenLyrics(song)} title="Search lyrics on all 7 platforms">
                   <Search size={14} /> Lyrics
                 </button>
@@ -461,6 +689,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           );
         })}
       </div>
+      )}
 
       {/* Add Song + Instrumental Modal — portaled to document.body so bottom nav can NEVER overlap it! */}
       {createPortal(
@@ -643,6 +872,186 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     }}
                   >
                     Delete
+                  </button>
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>,
+        document.body
+      )}
+
+      {/* Create Playlist Modal — portaled to document.body */}
+      {createPortal(
+        <AnimatePresence>
+          {showCreatePlaylist && (
+            <div className="modal-backdrop" onClick={() => setShowCreatePlaylist(false)}>
+              <motion.div
+                initial={{ opacity: 0, scale: 0.94 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.95 }}
+                transition={{ type: 'spring', stiffness: 380, damping: 28 }}
+                className="modal-sheet glass-strong"
+                onClick={(e) => e.stopPropagation()}
+                style={{ width: 'min(420px, 94vw)' }}
+              >
+                <div className="modal-header">
+                  <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800 }}>Create Playlist</h2>
+                  <button className="btn-icon" onClick={() => setShowCreatePlaylist(false)}>
+                    <X size={17} />
+                  </button>
+                </div>
+                <div className="modal-body">
+                  <input
+                    className="m3-input"
+                    autoFocus
+                    placeholder="Setlist name (e.g. Friday Karaoke, Warmups)"
+                    value={newPlaylistName}
+                    onChange={(e) => setNewPlaylistName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && newPlaylistName.trim()) handleCreatePlaylist();
+                    }}
+                  />
+                </div>
+                <div className="modal-footer" style={{ flexDirection: 'row', gap: 10 }}>
+                  <button className="btn-glass" style={{ flex: 1 }} onClick={() => setShowCreatePlaylist(false)}>
+                    Cancel
+                  </button>
+                  <button
+                    className="btn-primary"
+                    style={{ flex: 1 }}
+                    disabled={!newPlaylistName.trim()}
+                    onClick={handleCreatePlaylist}
+                  >
+                    Create
+                  </button>
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>,
+        document.body
+      )}
+
+      {/* Confirm Delete Playlist Modal — portaled to document.body */}
+      {createPortal(
+        <AnimatePresence>
+          {confirmDeletePlaylist && (
+            <div className="modal-backdrop" onClick={() => setConfirmDeletePlaylist(null)}>
+              <motion.div
+                initial={{ opacity: 0, scale: 0.94 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.95 }}
+                transition={{ type: 'spring', stiffness: 380, damping: 28 }}
+                className="modal-sheet glass-strong"
+                onClick={(e) => e.stopPropagation()}
+                style={{ width: 'min(420px, 94vw)' }}
+              >
+                <div className="modal-header">
+                  <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800 }}>Delete Playlist?</h2>
+                  <button className="btn-icon" onClick={() => setConfirmDeletePlaylist(null)}>
+                    <X size={17} />
+                  </button>
+                </div>
+                <div className="modal-body" style={{ fontSize: 13.5, color: 'var(--md-on-surface-variant)' }}>
+                  Delete setlist <strong>{confirmDeletePlaylist.name}</strong>? Your songs will stay safely in your library.
+                </div>
+                <div className="modal-footer" style={{ flexDirection: 'row', gap: 10 }}>
+                  <button className="btn-glass" style={{ flex: 1 }} onClick={() => setConfirmDeletePlaylist(null)}>
+                    Cancel
+                  </button>
+                  <button
+                    className="btn-primary"
+                    style={{ flex: 1, background: '#e54865', color: '#fff', boxShadow: 'none' }}
+                    onClick={async () => {
+                      const id = confirmDeletePlaylist.id;
+                      setConfirmDeletePlaylist(null);
+                      await onDeletePlaylist?.(id);
+                    }}
+                  >
+                    Delete
+                  </button>
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>,
+        document.body
+      )}
+
+      {/* Manage Song Playlists Modal — portaled to document.body */}
+      {createPortal(
+        <AnimatePresence>
+          {playlistModalSong && (
+            <div className="modal-backdrop" onClick={() => setPlaylistModalSong(null)}>
+              <motion.div
+                initial={{ opacity: 0, scale: 0.94 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.95 }}
+                transition={{ type: 'spring', stiffness: 380, damping: 28 }}
+                className="modal-sheet glass-strong"
+                onClick={(e) => e.stopPropagation()}
+                style={{ width: 'min(440px, 94vw)' }}
+              >
+                <div className="modal-header">
+                  <div style={{ minWidth: 0 }}>
+                    <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800 }}>Playlists</h2>
+                    <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--md-on-surface-variant)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {playlistModalSong.title}
+                    </p>
+                  </div>
+                  <button className="btn-icon" onClick={() => setPlaylistModalSong(null)}>
+                    <X size={17} />
+                  </button>
+                </div>
+                <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {playlists.length === 0 ? (
+                    <div style={{ fontSize: 13, color: 'var(--md-on-surface-variant)', textAlign: 'center', padding: '12px 0' }}>
+                      No playlists yet — create one below!
+                    </div>
+                  ) : (
+                    playlists.map((pl) => {
+                      const inPl = pl.songIds.includes(playlistModalSong.id);
+                      return (
+                        <button
+                          key={pl.id}
+                          type="button"
+                          className={`btn-glass ${inPl ? 'active' : ''}`}
+                          style={{ justifyContent: 'space-between', width: '100%', padding: '11px 14px' }}
+                          onClick={() => handleToggleSongInPlaylist(pl, playlistModalSong.id)}
+                        >
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <ListMusic size={15} /> {pl.name}
+                          </span>
+                          {inPl && <Check size={16} />}
+                        </button>
+                      );
+                    })
+                  )}
+                  <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                    <input
+                      className="m3-input"
+                      style={{ flex: 1 }}
+                      placeholder="New playlist name…"
+                      value={newPlaylistName}
+                      onChange={(e) => setNewPlaylistName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && newPlaylistName.trim()) handleCreatePlaylist();
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn-tonal"
+                      disabled={!newPlaylistName.trim()}
+                      onClick={handleCreatePlaylist}
+                    >
+                      <Plus size={15} /> Add
+                    </button>
+                  </div>
+                </div>
+                <div className="modal-footer">
+                  <button className="btn-primary" style={{ width: '100%' }} onClick={() => setPlaylistModalSong(null)}>
+                    Done
                   </button>
                 </div>
               </motion.div>

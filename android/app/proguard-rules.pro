@@ -49,3 +49,7 @@
 # OkHttp
 -dontwarn okhttp3.**
 -dontwarn okio.**
+
+# Kuromoji IPADIC (built-in offline Japanese kanji tokenizer)
+-keep class com.atilika.kuromoji.** { *; }
+-dontwarn com.atilika.kuromoji.**

@@ -109,6 +109,14 @@ export interface LineScore {
   hitRatio: number; // 0..1
 }
 
+export interface Playlist {
+  id: string;
+  name: string;
+  songIds: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface PracticeSession {
   id: string;
   songId: string;
@@ -187,6 +195,12 @@ export interface AppSettings {
   synthGuideMode: 'exact' | 'notes';
   usdbUsername?: string;
   usdbPassword?: string;
+  showTranslation?: boolean;
+  countdownEnabled?: boolean;
+  showComboEffects?: boolean;
+  uiLanguage?: 'en' | 'es' | 'ja' | 'ko' | 'ru';
+  ytDlpChannel?: 'stable' | 'nightly';
+  ytDlpHasCookies?: boolean;
 }
 
 export interface OnlineKaraokeHit {
@@ -252,6 +266,7 @@ export interface AssetStatusItem {
   source: 'user' | 'bundled' | 'missing';
   sizeBytes: number;
   actualBytes?: number;
+  version?: string;
   allowUpdate?: boolean;
   removable: boolean;
   downloading: boolean;
@@ -277,6 +292,7 @@ export interface UpdaterStatus {
   availableVersion?: string;
   releaseNotes?: string;
   progress: number;
+  sha256?: string;
   error?: string;
   lastCheckedAt?: number;
 }
@@ -310,6 +326,12 @@ export interface CadenceAPI {
     deleteSong: (songId: string) => Promise<void>;
     listSessions: (songId?: string) => Promise<PracticeSession[]>;
     saveSession: (session: PracticeSession) => Promise<PracticeSession>;
+    deleteSession: (id: string) => Promise<void>;
+    listPlaylists: () => Promise<Playlist[]>;
+    savePlaylist: (playlist: Playlist) => Promise<Playlist>;
+    deletePlaylist: (id: string) => Promise<void>;
+    exportBackup: () => Promise<string | null>;
+    importBackup: () => Promise<{ songs: number; playlists: number; sessions: number } | null>;
     getSettings: () => Promise<AppSettings>;
     saveSettings: (settings: AppSettings) => Promise<AppSettings>;
   };

@@ -8,9 +8,11 @@ import {
   AutoSearchResult,
   CadenceAPI,
   ExtractedMetadata,
+  LyricLine,
   NoteBlock,
   OptionalAssetId,
   PitchPoint,
+  Playlist,
   PracticeSession,
   SongRecord,
   UpdaterStatus,
@@ -20,16 +22,30 @@ import { DEFAULT_LYRICS_CONFIG } from '../shared/lyricsTypes';
 import { searchAllLyricsProviders, searchMetadataArtwork } from '../shared/lyricsProviders';
 import { downloadOnlineKaraokeFile, searchOnlineKaraokeFiles } from '../shared/karaokeSearch';
 import { romanizeJapaneseKanaLines } from '../shared/kanaRomaji';
+import { JpToken, looksLikeJapaneseLines, romanizeLinesFromTokens } from '../shared/jpRomajiCore';
+import { looksLikeKoreanLines, romanizeKoreanLines, romanizeKoreanText } from '../shared/hangulRomaji';
 import { nativeFetch } from '../shared/capacitorHttp';
 
 const GITHUB_OWNER = 'mintmuffin';
 const GITHUB_REPO = 'cadence';
-const APP_VERSION = '0.1.1';
+const APP_VERSION = '0.1.2';
 const DATA_ROOT = 'cadence-data';
 const DB_PATH = `${DATA_ROOT}/library.json`;
 const SONGS_DIR = `${DATA_ROOT}/songs`;
 const REC_DIR = `${DATA_ROOT}/recordings`;
 const ASSETS_DIR = `${DATA_ROOT}/assets`;
+const KANJI_RE = /[\u4e00-\u9faf]/;
+const JP_CHAR_RE = /[\u3040-\u309f\u30a0-\u30ff\u4e00-\u9faf]/;
+const HANGUL_RE = /[\uac00-\ud7a3]/;
+
+export interface YtDlpInfo {
+  version: string;
+  sizeBytes: number;
+  hasCookies: boolean;
+  channel?: string;
+}
+
+let ytDlpInfoCache: YtDlpInfo = { version: '', sizeBytes: 0, hasCookies: false };
 
 interface CadenceNativePlugin {
   pickFile(opts: { accept: string; kind: 'audio' | 'text' | 'binary'; title?: string }): Promise<{
@@ -54,7 +70,11 @@ interface CadenceNativePlugin {
     path: string;
     engine: string;
   }>;
-  updateYtDlp(): Promise<{ status: string }>;
+  tokenizeJapanese(opts: { text: string }): Promise<{ tokens: JpToken[] }>;
+  getYtDlpInfo(): Promise<YtDlpInfo>;
+  updateYtDlp(opts: { channel?: 'stable' | 'nightly' }): Promise<{ status: string; version?: string; sizeBytes?: number }>;
+  importCookiesTxt(): Promise<{ imported: boolean; name?: string }>;
+  clearCookies(): Promise<{ ok: boolean }>;
   downloadAsset(opts: { id: string; url: string; relPath: string; sha256?: string }): Promise<{ path: string; sizeBytes: number }>;
   downloadAndInstallApk(opts: { url: string; fileName: string }): Promise<void>;
   openExternal(opts: { url: string }): Promise<void>;
@@ -139,6 +159,62 @@ export async function cadenceCopyContentUriToImport(uri: string): Promise<{ path
   return CadenceNative.copyContentUriToImport({ uri });
 }
 
+export function hasRawKanjiMissingRomaji(lines: LyricLine[]): boolean {
+  if (!Array.isArray(lines) || !looksLikeJapaneseLines(lines)) return false;
+  return lines.some((l) => KANJI_RE.test(l.text) && (!l.romanization || KANJI_RE.test(l.romanization)));
+}
+
+export async function cadenceGetYtDlpInfo(): Promise<YtDlpInfo> {
+  if (!isAndroidApp()) return { version: '', sizeBytes: 0, hasCookies: false };
+  try {
+    const info = await CadenceNative.getYtDlpInfo();
+    ytDlpInfoCache = {
+      version: info?.version || ytDlpInfoCache.version,
+      sizeBytes: info?.sizeBytes && info.sizeBytes > 0 ? info.sizeBytes : ytDlpInfoCache.sizeBytes,
+      hasCookies: Boolean(info?.hasCookies),
+      channel: info?.channel || ytDlpInfoCache.channel,
+    };
+    return ytDlpInfoCache;
+  } catch {
+    return ytDlpInfoCache;
+  }
+}
+
+export async function cadenceUpdateYtDlp(
+  channel?: 'stable' | 'nightly'
+): Promise<{ status: string; version?: string; sizeBytes?: number }> {
+  if (!isAndroidApp()) return { status: 'unsupported' };
+  const res = await CadenceNative.updateYtDlp({ channel });
+  if (res?.version) ytDlpInfoCache.version = res.version;
+  if (res?.sizeBytes && res.sizeBytes > 0) ytDlpInfoCache.sizeBytes = res.sizeBytes;
+  await cadenceGetYtDlpInfo();
+  return {
+    status: res?.status || 'ok',
+    version: res?.version || ytDlpInfoCache.version || undefined,
+    sizeBytes: res?.sizeBytes && res.sizeBytes > 0 ? res.sizeBytes : ytDlpInfoCache.sizeBytes || undefined,
+  };
+}
+
+export async function cadenceImportCookiesTxt(): Promise<{ imported: boolean; name?: string }> {
+  if (!isAndroidApp()) return { imported: false };
+  const res = await CadenceNative.importCookiesTxt();
+  if (res?.imported) ytDlpInfoCache.hasCookies = true;
+  return res || { imported: false };
+}
+
+export async function cadenceClearCookies(): Promise<{ ok: boolean }> {
+  if (!isAndroidApp()) return { ok: false };
+  const res = await CadenceNative.clearCookies();
+  ytDlpInfoCache.hasCookies = false;
+  return res || { ok: true };
+}
+
+export async function cadenceGetActiveCookiesStatus(): Promise<boolean> {
+  if (!isAndroidApp()) return false;
+  const info = await cadenceGetYtDlpInfo();
+  return Boolean(info.hasCookies);
+}
+
 export async function cadenceConsumePendingShare(): Promise<{ type?: 'url' | 'audio'; value?: string }> {
   if (!isAndroidApp()) return {};
   try {
@@ -179,6 +255,12 @@ function defaultSettings(): AppSettings {
     synthGuideMode: 'exact',
     usdbUsername: '',
     usdbPassword: '',
+    showTranslation: true,
+    countdownEnabled: true,
+    showComboEffects: true,
+    uiLanguage: 'en',
+    ytDlpChannel: 'nightly',
+    ytDlpHasCookies: false,
   };
 }
 
@@ -214,8 +296,34 @@ function compareSemver(a: string, b: string): number {
 
 interface StoredDb {
   songs: SongRecord[];
+  playlists: Playlist[];
   sessions: PracticeSession[];
   settings: AppSettings;
+}
+
+function splitTokensByNewline(tokens: JpToken[], expectedLines: number): JpToken[][] | null {
+  const groups: JpToken[][] = [[]];
+  for (const tok of tokens) {
+    const surface = tok.surface ?? '';
+    if (!surface.includes('\n')) {
+      groups[groups.length - 1].push(tok);
+      continue;
+    }
+    const parts = surface.split('\n');
+    for (let i = 0; i < parts.length; i++) {
+      if (parts[i].length > 0) {
+        groups[groups.length - 1].push({
+          ...tok,
+          surface: parts[i],
+          reading: parts.length === 1 && tok.reading ? tok.reading : parts[i],
+        });
+      }
+      if (i < parts.length - 1) {
+        groups.push([]);
+      }
+    }
+  }
+  return groups.length === expectedLines ? groups : null;
 }
 
 function createCapacitorCadenceAPI(): CadenceAPI {
@@ -236,6 +344,8 @@ function createCapacitorCadenceAPI(): CadenceAPI {
   let assetStatuses: Record<string, { installed: boolean; downloading: boolean; pct: number; error?: string }> = {
     fcpe: { installed: false, downloading: false, pct: 0 },
   };
+  let ytdlpDownloading = false;
+  let ytdlpError: string | undefined;
 
   const setUpdaterState = (patch: Partial<UpdaterStatus>): UpdaterStatus => {
     updaterState = { ...updaterState, ...patch };
@@ -290,6 +400,7 @@ function createCapacitorCadenceAPI(): CadenceAPI {
       const defs = defaultSettings();
       dbCache = {
         songs: Array.isArray(parsed.songs) ? parsed.songs : [],
+        playlists: Array.isArray(parsed.playlists) ? parsed.playlists : [],
         sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
         settings: {
           ...defs,
@@ -306,7 +417,7 @@ function createCapacitorCadenceAPI(): CadenceAPI {
         },
       };
     } catch {
-      dbCache = { songs: [], sessions: [], settings: defaultSettings() };
+      dbCache = { songs: [], playlists: [], sessions: [], settings: defaultSettings() };
     }
     return dbCache;
   };
@@ -335,6 +446,7 @@ function createCapacitorCadenceAPI(): CadenceAPI {
   };
 
   const buildAssetList = async (): Promise<AssetStatusItem[]> => {
+    const ytInfo = await cadenceGetYtDlpInfo().catch(() => ytDlpInfoCache);
     return [
       {
         id: 'swiftf0',
@@ -358,13 +470,16 @@ function createCapacitorCadenceAPI(): CadenceAPI {
         requiredFor: 'Auto Search & YouTube audio imports',
         installed: true,
         source: 'bundled',
-        sizeBytes: 0,
+        sizeBytes: ytInfo.sizeBytes,
+        actualBytes: ytInfo.sizeBytes > 0 ? ytInfo.sizeBytes : undefined,
+        version: ytInfo.version || undefined,
         allowUpdate: true,
         removable: false,
-        downloading: false,
+        downloading: ytdlpDownloading,
         receivedBytes: 0,
-        totalBytes: 0,
-        pct: 100,
+        totalBytes: ytInfo.sizeBytes,
+        pct: ytdlpDownloading ? 50 : 100,
+        error: ytdlpError,
       },
     ];
   };
@@ -511,6 +626,10 @@ function createCapacitorCadenceAPI(): CadenceAPI {
         const db = await loadDb();
         db.songs = db.songs.filter((s) => s.id !== songId);
         db.sessions = db.sessions.filter((s) => s.songId !== songId);
+        db.playlists = db.playlists.map((p) => ({
+          ...p,
+          songIds: p.songIds.filter((id) => id !== songId),
+        }));
         await Filesystem.rmdir({
           path: `${SONGS_DIR}/${safeName(songId)}`,
           directory: Directory.Data,
@@ -540,6 +659,163 @@ function createCapacitorCadenceAPI(): CadenceAPI {
         await persistDb();
         return session;
       },
+      deleteSession: async (id) => {
+        const db = await loadDb();
+        const target = db.sessions.find((s) => s.id === id);
+        if (!target) return;
+        db.sessions = db.sessions.filter((s) => s.id !== id);
+        if (target.recordingPath) {
+          const uri = target.recordingPath.startsWith('file://')
+            ? target.recordingPath
+            : `file://${target.recordingPath}`;
+          await Filesystem.deleteFile({ path: uri }).catch(() => {});
+        }
+        const song = db.songs.find((s) => s.id === target.songId);
+        if (song) {
+          const remaining = db.sessions.filter((s) => s.songId === target.songId);
+          song.practiceCount = remaining.length;
+          const maxScore = remaining.reduce(
+            (max, s) => Math.max(max, Math.round(s.overallScore || 0)),
+            0
+          );
+          if (remaining.length > 0) song.bestScore = maxScore;
+          else delete song.bestScore;
+          song.updatedAt = Date.now();
+        }
+        await persistDb();
+      },
+      listPlaylists: async () => {
+        const db = await loadDb();
+        return [...db.playlists].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      },
+      savePlaylist: async (playlist) => {
+        const db = await loadDb();
+        const now = Date.now();
+        const updated: Playlist = {
+          ...playlist,
+          songIds: Array.from(new Set(Array.isArray(playlist.songIds) ? playlist.songIds : [])),
+          createdAt: playlist.createdAt || now,
+          updatedAt: now,
+        };
+        const idx = db.playlists.findIndex((p) => p.id === updated.id);
+        if (idx >= 0) db.playlists[idx] = updated;
+        else db.playlists.unshift(updated);
+        await persistDb();
+        return updated;
+      },
+      deletePlaylist: async (id) => {
+        const db = await loadDb();
+        db.playlists = db.playlists.filter((p) => p.id !== id);
+        await persistDb();
+      },
+      exportBackup: async () => {
+        const db = await loadDb();
+        const dateStamp = new Date().toISOString().slice(0, 10);
+        const defaultName = `cadence-backup-${dateStamp}.cadence`;
+        const payload = {
+          format: 'cadence-backup',
+          version: 1,
+          appVersion: currentVersion,
+          exportedAt: Date.now(),
+          songs: db.songs,
+          playlists: db.playlists,
+          sessions: db.sessions,
+          settings: db.settings,
+        };
+        const res = await CadenceNative.saveTextExport({
+          content: JSON.stringify(payload, null, 2),
+          defaultName,
+        });
+        return res.saved ? res.name || defaultName : null;
+      },
+      importBackup: async () => {
+        const picked = await CadenceNative.pickFile({
+          accept: '.cadence,.json,application/json,text/plain',
+          kind: 'text',
+          title: 'Import Cadence Backup',
+        });
+        if (picked.canceled || !picked.content) return null;
+        const parsed = JSON.parse(picked.content);
+        if (!parsed || typeof parsed !== 'object') {
+          throw new Error('Invalid backup file format.');
+        }
+        const inSongs = Array.isArray(parsed.songs) ? parsed.songs : [];
+        const inPlaylists = Array.isArray(parsed.playlists) ? parsed.playlists : [];
+        const inSessions = Array.isArray(parsed.sessions) ? parsed.sessions : [];
+        if (
+          !Array.isArray(parsed.songs) &&
+          !Array.isArray(parsed.playlists) &&
+          !Array.isArray(parsed.sessions)
+        ) {
+          throw new Error('Backup file does not contain songs, playlists, or sessions.');
+        }
+        const db = await loadDb();
+        const existingSongIds = new Set(db.songs.map((s) => s.id));
+        let addedSongs = 0;
+        for (const s of inSongs) {
+          if (!s || typeof s !== 'object' || !s.id || existingSongIds.has(s.id)) continue;
+          db.songs.push(s);
+          existingSongIds.add(s.id);
+          addedSongs++;
+        }
+
+        const playlistById = new Map<string, Playlist>(db.playlists.map((p) => [p.id, p]));
+        let addedPlaylists = 0;
+        for (const p of inPlaylists) {
+          if (!p || typeof p !== 'object' || !p.id) continue;
+          const incomingIds: string[] = Array.isArray(p.songIds)
+            ? p.songIds.filter((x: unknown): x is string => typeof x === 'string')
+            : [];
+          const existing = playlistById.get(p.id);
+          if (existing) {
+            const merged = Array.from(new Set([...existing.songIds, ...incomingIds]));
+            if (merged.length !== existing.songIds.length) {
+              existing.songIds = merged;
+              existing.updatedAt = Math.max(existing.updatedAt || 0, p.updatedAt || Date.now());
+            }
+          } else {
+            const created: Playlist = {
+              id: p.id,
+              name: String(p.name || 'Playlist'),
+              songIds: Array.from(new Set(incomingIds)),
+              createdAt: p.createdAt || Date.now(),
+              updatedAt: p.updatedAt || Date.now(),
+            };
+            db.playlists.push(created);
+            playlistById.set(created.id, created);
+            addedPlaylists++;
+          }
+        }
+
+        const existingSessionIds = new Set(db.sessions.map((s) => s.id));
+        let addedSessions = 0;
+        const touchedSongIds = new Set<string>();
+        for (const sess of inSessions) {
+          if (!sess || typeof sess !== 'object' || !sess.id || existingSessionIds.has(sess.id)) continue;
+          db.sessions.push(sess);
+          existingSessionIds.add(sess.id);
+          if (sess.songId) touchedSongIds.add(sess.songId);
+          addedSessions++;
+        }
+
+        if (touchedSongIds.size > 0) {
+          for (const song of db.songs) {
+            if (!touchedSongIds.has(song.id)) continue;
+            const songSessions = db.sessions.filter((s) => s.songId === song.id);
+            song.practiceCount = Math.max(song.practiceCount || 0, songSessions.length);
+            const maxScore = songSessions.reduce(
+              (m, s) => Math.max(m, Math.round(s.overallScore || 0)),
+              0
+            );
+            if (maxScore > 0) {
+              song.bestScore = Math.max(song.bestScore || 0, maxScore);
+            }
+          }
+        }
+
+        await persistDb();
+        return { songs: addedSongs, playlists: addedPlaylists, sessions: addedSessions };
+      },
       getSettings: async () => (await loadDb()).settings,
       saveSettings: async (settings) => {
         const db = await loadDb();
@@ -556,7 +832,56 @@ function createCapacitorCadenceAPI(): CadenceAPI {
       searchMetadataArtwork: async (query) => searchMetadataArtwork(query.title, query.artist),
       romanizeLines: async (lines, style) => {
         const db = await loadDb();
-        return romanizeJapaneseKanaLines(lines, style || db.settings.romanizeStyle || 'singable');
+        const romanizeStyle = style || db.settings.romanizeStyle || 'singable';
+        let out = lines;
+        const isJpSong = looksLikeJapaneseLines(lines);
+        if (isJpSong) {
+          try {
+            const jpIndices: number[] = [];
+            for (let i = 0; i < lines.length; i++) {
+              if (JP_CHAR_RE.test(lines[i].text)) jpIndices.push(i);
+            }
+            if (jpIndices.length > 0) {
+              const sanitized = jpIndices.map((idx) => lines[idx].text.replace(/\r?\n/g, ' '));
+              const batched = await CadenceNative.tokenizeJapanese({ text: sanitized.join('\n') });
+              let grouped = splitTokensByNewline(batched?.tokens || [], jpIndices.length);
+              if (!grouped) {
+                grouped = await Promise.all(
+                  sanitized.map(async (text) => {
+                    const r = await CadenceNative.tokenizeJapanese({ text });
+                    return r?.tokens || [];
+                  })
+                );
+              }
+              const tokensPerLine: JpToken[][] = lines.map(() => []);
+              for (let k = 0; k < jpIndices.length; k++) {
+                tokensPerLine[jpIndices[k]] = grouped[k] || [];
+              }
+              out = romanizeLinesFromTokens(lines, tokensPerLine, romanizeStyle);
+            }
+          } catch {
+            out = romanizeJapaneseKanaLines(lines, romanizeStyle);
+          }
+        }
+        if (looksLikeKoreanLines(out)) {
+          const koConverted = romanizeKoreanLines(out);
+          out = out.map((line, idx) => {
+            if (!HANGUL_RE.test(line.text)) return line;
+            if (!isJpSong || !JP_CHAR_RE.test(line.text)) return koConverted[idx];
+            // Mixed Japanese + Korean line: preserve JP romaji and only romanize remaining Hangul
+            return {
+              ...line,
+              romanization: line.romanization
+                ? (HANGUL_RE.test(line.romanization) ? romanizeKoreanText(line.romanization) : line.romanization)
+                : koConverted[idx].romanization,
+              romanizedWords: line.romanizedWords?.map((w) => ({
+                ...w,
+                text: HANGUL_RE.test(w.text) ? romanizeKoreanText(w.text) : w.text,
+              })),
+            };
+          });
+        }
+        return out;
       },
     },
     pitch: {
@@ -662,8 +987,50 @@ function createCapacitorCadenceAPI(): CadenceAPI {
       list: buildAssetList,
       download: async (id: OptionalAssetId) => {
         if (id === 'ytdlp') {
-          await CadenceNative.updateYtDlp();
-          return buildAssetList();
+          const db = await loadDb();
+          const channel = db.settings.ytDlpChannel || 'nightly';
+          ytdlpDownloading = true;
+          ytdlpError = undefined;
+          assetListeners.forEach((fn) =>
+            fn({
+              id: 'ytdlp',
+              state: 'downloading',
+              receivedBytes: 0,
+              totalBytes: ytDlpInfoCache.sizeBytes || 0,
+              pct: 25,
+            })
+          );
+          try {
+            await cadenceUpdateYtDlp(channel);
+            db.settings.ytDlpHasCookies = ytDlpInfoCache.hasCookies;
+            await persistDb();
+            ytdlpDownloading = false;
+            ytdlpError = undefined;
+            assetListeners.forEach((fn) =>
+              fn({
+                id: 'ytdlp',
+                state: 'done',
+                receivedBytes: ytDlpInfoCache.sizeBytes || 0,
+                totalBytes: ytDlpInfoCache.sizeBytes || 0,
+                pct: 100,
+              })
+            );
+            return buildAssetList();
+          } catch (err: any) {
+            ytdlpDownloading = false;
+            ytdlpError = String(err?.message || err);
+            assetListeners.forEach((fn) =>
+              fn({
+                id: 'ytdlp',
+                state: 'error',
+                receivedBytes: 0,
+                totalBytes: 0,
+                pct: 0,
+                error: ytdlpError,
+              })
+            );
+            throw err;
+          }
         }
         if (id === 'fcpe') {
           assetStatuses.fcpe = { ...assetStatuses.fcpe, downloading: true, pct: 0, error: undefined };
@@ -709,10 +1076,15 @@ function createCapacitorCadenceAPI(): CadenceAPI {
           if (apkAsset && compareSemver(tag, currentVersion) > 0) {
             pendingApkUrl = apkAsset.browser_download_url;
             pendingApkName = apkAsset.name;
+            const rawDigest = typeof apkAsset.digest === 'string' ? apkAsset.digest.trim() : '';
+            const sha256 = rawDigest.toLowerCase().startsWith('sha256:')
+              ? rawDigest.slice(7).trim().toLowerCase()
+              : undefined;
             return setUpdaterState({
               status: 'available',
               availableVersion: tag.replace(/^v/i, ''),
               releaseNotes: rel?.body || undefined,
+              sha256,
               lastCheckedAt: Date.now(),
             });
           }
@@ -721,6 +1093,7 @@ function createCapacitorCadenceAPI(): CadenceAPI {
           return setUpdaterState({
             status: 'up-to-date',
             availableVersion: undefined,
+            sha256: undefined,
             lastCheckedAt: Date.now(),
           });
         } catch (err: any) {

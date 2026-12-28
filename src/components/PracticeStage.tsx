@@ -13,6 +13,10 @@ import {
   Sparkles,
   FileAudio,
   MoreVertical,
+  Languages,
+  Flame,
+  HelpCircle,
+  TrendingUp,
 } from 'lucide-react';
 import { SongRecord } from '../types';
 import { PitchRibbon, LiveTrailPoint } from './PitchRibbon';
@@ -60,8 +64,15 @@ interface PracticeStageProps {
   onOpenMicWizard: () => void;
   onToggleMic?: () => Promise<void>;
   onOpenReport: () => void;
+  onOpenStats?: () => void;
+  onOpenShortcuts?: () => void;
   showRomanization: boolean;
   onToggleRomanization: () => void;
+  showTranslation?: boolean;
+  onToggleTranslation?: () => void;
+  countdownEnabled?: boolean;
+  showComboEffects?: boolean;
+  liveStreak?: number;
   onUpgradePitch: () => void;
   upgradingPitch: boolean;
   pitchEngine: 'fcpe' | 'swiftf0';
@@ -109,8 +120,15 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
   onOpenMicWizard,
   onToggleMic,
   onOpenReport,
+  onOpenStats,
+  onOpenShortcuts,
   showRomanization,
   onToggleRomanization,
+  showTranslation = true,
+  onToggleTranslation,
+  countdownEnabled = true,
+  showComboEffects = true,
+  liveStreak = 0,
   onUpgradePitch,
   upgradingPitch,
   pitchEngine,
@@ -127,6 +145,23 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
   const lyricTimeMs = currentTimeSec * 1000 - offsetMs;
   const lines = song?.lyrics?.lines || [];
   const hasRomaji = useMemo(() => lines.some((l) => Boolean(l.romanization)), [lines]);
+  const hasTranslations = useMemo(() => lines.some((l) => Boolean(l.translation)), [lines]);
+  const countdownVal = useMemo<3 | 2 | 1 | null>(() => {
+    if (!countdownEnabled || !isPlaying || lines.length === 0) return null;
+    for (let i = 0; i < lines.length; i++) {
+      const start = lines[i].startMs;
+      if (start <= lyricTimeMs) continue;
+      const until = start - lyricTimeMs;
+      if (until > 3200) return null;
+      const gap = i === 0 ? start : start - lines[i - 1].endMs;
+      const qualifies = i === 0 ? start >= 3000 : gap >= 6000;
+      if (qualifies && until > 0) {
+        return Math.min(3, Math.max(1, Math.ceil(until / 1000))) as 3 | 2 | 1;
+      }
+      return null;
+    }
+    return null;
+  }, [countdownEnabled, isPlaying, lines, lyricTimeMs]);
   const wordsMatchMap = useMemo(() => {
     const map = new Map<string, boolean>();
     for (const l of lines) {
@@ -308,6 +343,15 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
                       <Sparkles size={15} /> Romaji: {showRomanization ? 'ON' : 'OFF'}
                     </button>
                   )}
+                  {hasTranslations && onToggleTranslation && (
+                    <button
+                      className={`btn-glass ${showTranslation ? 'active' : ''}`}
+                      style={{ justifyContent: 'flex-start', border: 'none' }}
+                      onClick={() => { setOverflowOpen(false); onToggleTranslation(); }}
+                    >
+                      <Languages size={15} /> Translation: {showTranslation ? 'ON' : 'OFF'}
+                    </button>
+                  )}
                   {song.fullAudioPath && song.instAudioPath && (
                     <button
                       className="btn-glass"
@@ -356,6 +400,15 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
                   >
                     <BarChart3 size={15} /> Session Report
                   </button>
+                  {onOpenStats && (
+                    <button
+                      className="btn-glass"
+                      style={{ justifyContent: 'flex-start', border: 'none' }}
+                      onClick={() => { setOverflowOpen(false); onOpenStats(); }}
+                    >
+                      <TrendingUp size={15} /> Song Stats &amp; History
+                    </button>
+                  )}
                 </motion.div>
               )}
             </AnimatePresence>
@@ -415,6 +468,15 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
               Romaji
             </button>
           )}
+          {hasTranslations && onToggleTranslation && (
+            <button
+              className={`btn-glass ${showTranslation ? 'active' : ''}`}
+              onClick={onToggleTranslation}
+              title="Toggle lyrics translation"
+            >
+              <Languages size={14} /> Trans
+            </button>
+          )}
           {song.fullAudioPath && song.instAudioPath && (
             <button className="btn-glass" onClick={onOpenSyncLab} title="Auto-align or manually sync Official + Instrumental">
               <SlidersHorizontal size={15} /> Sync
@@ -459,21 +521,50 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
           <button className="btn-glass" onClick={onOpenReport} title="Session Breakdown">
             <BarChart3 size={15} />
           </button>
+          {onOpenStats && (
+            <button className="btn-glass" onClick={onOpenStats} title="Song Stats & History">
+              <TrendingUp size={15} /> Stats
+            </button>
+          )}
+          {onOpenShortcuts && (
+            <button className="btn-icon" style={{ width: 38, height: 38 }} onClick={onOpenShortcuts} title="Keyboard Shortcuts (?)">
+              <HelpCircle size={16} />
+            </button>
+          )}
         </div>
         )}
       </div>
 
+      {/* Content split: column on desktop/portrait, compact 2-column on landscape phones */}
+      <div className="stage-content-split">
       {/* Scrolling 60fps Pitch Ribbon Lane + Seamless M3E Cue Ticker */}
       <div
-        className="glass-surface"
+        className="glass-surface stage-ribbon-card"
         style={{
           borderRadius: mobile ? 22 : 28,
           padding: mobile ? '2px 0 0' : '8px 0 0',
           background: 'rgba(12, 10, 20, 0.42)',
           overflow: 'hidden',
           flexShrink: 0,
+          position: 'relative',
         }}
       >
+        <AnimatePresence>
+          {showComboEffects && micActive && liveStreak >= 3 && (
+            <motion.div
+              key="combo-badge"
+              initial={{ opacity: 0, scale: 0.78, y: -6 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.85, y: -4 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+              className={`combo-badge ${liveStreak >= 12 ? 'hot' : ''}`}
+            >
+              <Flame size={13} />
+              <span className="tabular">{liveStreak}</span>
+              <span className="combo-label">Streak</span>
+            </motion.div>
+          )}
+        </AnimatePresence>
         {mobile && (
           <div className="stage-mobile-inline-tuner">
             <div>
@@ -504,7 +595,7 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
             )}
           </div>
         )}
-        <div style={{ padding: mobile ? '2px 6px 2px' : '0 10px 4px' }}>
+        <div className="stage-ribbon-canvas-wrap" style={{ padding: mobile ? '2px 6px 2px' : '0 10px 4px' }}>
           <PitchRibbon
             currentTimeMs={currentTimeSec * 1000}
             isPlaying={isPlaying}
@@ -520,6 +611,7 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
             centsTolerance={centsTolerance}
             vocalRangeLowMidi={vocalRangeLow}
             vocalRangeHighMidi={vocalRangeHigh}
+            showComboEffects={showComboEffects}
             height={mobile ? 116 : 176}
           />
         </div>
@@ -533,6 +625,28 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
       </div>
 
       {/* Expressive Word-by-Word Karaoke Lyrics Panel */}
+      <div className="stage-lyrics-wrap">
+        <AnimatePresence>
+          {countdownVal !== null && (
+            <motion.div
+              key={`cd-${countdownVal}`}
+              initial={{ opacity: 0, scale: 0.72, y: -8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 1.12, y: -6 }}
+              transition={{ type: 'spring', stiffness: 460, damping: 24 }}
+              className="countdown-pill"
+              aria-live="polite"
+            >
+              <span className="countdown-dots" aria-hidden="true">
+                {[3, 2, 1].map((d) => (
+                  <span key={d} className={`countdown-dot ${countdownVal <= d ? 'lit' : ''}`} />
+                ))}
+              </span>
+              <span className="countdown-num tabular">{countdownVal}</span>
+              <span className="countdown-label">Get Ready</span>
+            </motion.div>
+          )}
+        </AnimatePresence>
       <div
         ref={lyricsScrollRef}
         className="lyrics-scroll"
@@ -664,8 +778,8 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
                           : line.romanization}
                       </div>
                     )}
-                    {line.translation && (
-                      <div style={{ fontSize: 13, color: 'var(--md-on-surface-variant)', marginTop: 3 }}>
+                    {showTranslation && line.translation && (
+                      <div className="lyrics-trans-line">
                         {line.translation}
                       </div>
                     )}
@@ -691,6 +805,8 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
             <div style={{ height: 48 }} />
           </>
         )}
+      </div>
+      </div>
       </div>
 
       {/* Android 17 Frosted Floating Bottom Control Toolbar */}

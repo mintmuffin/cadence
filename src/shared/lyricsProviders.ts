@@ -2,11 +2,19 @@ import { nativeFetch, SimpleResponse } from './capacitorHttp';
 import {
   DEFAULT_LYRICS_CONFIG,
   LyricCandidate,
+  LyricDoc,
   LyricsProviderConfig,
   LyricsProviderId,
   ProviderSearchResult,
 } from './lyricsTypes';
-import { parseLrc, parseLyricsPlusV2, parseNetEaseYrc, parsePlainLyrics, parseTtml } from './lyricsParsers';
+import {
+  parseLrc,
+  parseLyricsPlusV2,
+  parseNetEaseYrc,
+  parsePlainLyrics,
+  parseTimeToMs,
+  parseTtml,
+} from './lyricsParsers';
 
 export interface SearchQuery {
   title: string;
@@ -492,6 +500,61 @@ async function searchAppleMusic(q: SearchQuery, config: LyricsProviderConfig): P
   return fetchLyricsPlus(q, config, 'apple', 'applemusic', 'Apple Music');
 }
 
+/**
+ * Matches NetEase `tlyric` LRC rows to `doc.lines` using nearest-timestamp lookup
+ * (tolerance 650 ms) so boundary rounding never drops valid translations.
+ */
+function attachTranslationsFromLrc(doc: LyricDoc, translationRaw?: string): void {
+  if (!translationRaw || !translationRaw.trim()) return;
+  const entries: { timeMs: number; text: string; used: boolean }[] = [];
+  const tagRe = /\[(\d{1,3}:\d{2}(?:[.:]\d{1,3})?)\]/g;
+  for (const row of translationRaw.split(/\r?\n/)) {
+    const timestamps: number[] = [];
+    let m: RegExpExecArray | null;
+    tagRe.lastIndex = 0;
+    while ((m = tagRe.exec(row)) !== null) {
+      timestamps.push(parseTimeToMs(m[1]));
+    }
+    if (timestamps.length === 0) continue;
+    const text = row.replace(tagRe, '').trim();
+    if (!text || text === '//') continue;
+    for (const timeMs of timestamps) {
+      entries.push({ timeMs, text, used: false });
+    }
+  }
+  if (entries.length === 0) return;
+
+  // Mark entries already consumed by parseLrc/parseNetEaseYrc so neighbors never duplicate them
+  for (const line of doc.lines) {
+    const existing = line.translation?.trim();
+    if (!existing || existing === '//') continue;
+    const matchIdx = entries.findIndex(
+      (e) => !e.used && e.text === existing && Math.abs(e.timeMs - line.startMs) <= 650
+    );
+    if (matchIdx >= 0) entries[matchIdx].used = true;
+  }
+
+  for (const line of doc.lines) {
+    if (line.translation && line.translation.trim() && line.translation.trim() !== '//') continue;
+    let bestIdx = -1;
+    let bestDiff = 651;
+    for (let i = 0; i < entries.length; i++) {
+      if (entries[i].used) continue;
+      const diff = Math.abs(entries[i].timeMs - line.startMs);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx >= 0) {
+      entries[bestIdx].used = true;
+      line.translation = entries[bestIdx].text;
+    } else if (line.translation && line.translation.trim() === '//') {
+      line.translation = undefined;
+    }
+  }
+}
+
 async function searchNetEase(q: SearchQuery): Promise<LyricCandidate[]> {
   const term = `${q.artist} ${q.title}`.trim();
   const searchUrl = `https://music.163.com/api/cloudsearch/pc?s=${encodeURIComponent(term)}&type=1&limit=8`;
@@ -547,6 +610,7 @@ async function searchNetEase(q: SearchQuery): Promise<LyricCandidate[]> {
         doc = parseLrc(lrcRaw, 'netease', tRaw);
       }
       if (doc.lines.length === 0) continue;
+      attachTranslationsFromLrc(doc, tRaw);
 
       const arList = song.ar || song.artists;
       const artists = Array.isArray(arList) ? arList.map((a: any) => a.name).join(', ') : q.artist;

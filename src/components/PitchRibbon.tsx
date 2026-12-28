@@ -24,6 +24,7 @@ interface PitchRibbonProps {
   centsTolerance: number;
   vocalRangeLowMidi?: number;
   vocalRangeHighMidi?: number;
+  showComboEffects?: boolean;
   height?: number;
 }
 
@@ -66,6 +67,7 @@ export const PitchRibbon: React.FC<PitchRibbonProps> = ({
   centsTolerance,
   vocalRangeLowMidi,
   vocalRangeHighMidi,
+  showComboEffects = true,
   height = 186,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -96,6 +98,7 @@ export const PitchRibbon: React.FC<PitchRibbonProps> = ({
     centsTolerance,
     vocalRangeLowMidi,
     vocalRangeHighMidi,
+    showComboEffects,
   });
 
   propsRef.current = {
@@ -112,6 +115,7 @@ export const PitchRibbon: React.FC<PitchRibbonProps> = ({
     centsTolerance,
     vocalRangeLowMidi,
     vocalRangeHighMidi,
+    showComboEffects,
   };
 
   // Refresh cached theme colors only when theme/song seed changes (zero getComputedStyle per frame!)
@@ -331,6 +335,7 @@ export const PitchRibbon: React.FC<PitchRibbonProps> = ({
       }
 
       // Target Note Blocks
+      let activeGoldenNote = false;
       const barH = Math.max(10, Math.min(18, (innerH / midiRange) * 0.92));
       for (let i = 0; i < visibleNotes.length; i++) {
         const n = visibleNotes[i];
@@ -341,6 +346,7 @@ export const PitchRibbon: React.FC<PitchRibbonProps> = ({
         const y = midiToY(n.midi + p.transposeSemitones) - barH / 2;
 
         const isActive = nowMs >= n.startMs && nowMs <= n.endMs;
+        if (isActive && n.type === 'golden') activeGoldenNote = true;
         const isPast = n.endMs < nowMs;
         const outOfRange =
           p.vocalRangeLowMidi && p.vocalRangeHighMidi
@@ -350,7 +356,7 @@ export const PitchRibbon: React.FC<PitchRibbonProps> = ({
         if (isActive && !c.perfMode) {
           ctx.save();
           ctx.shadowColor = n.type === 'golden' ? '#ffd166' : c.primary;
-          ctx.shadowBlur = 12;
+          ctx.shadowBlur = n.type === 'golden' && p.showComboEffects ? 18 : 12;
         }
         drawRoundedRect(ctx, x1, y, bw, barH, barH / 2);
         if (n.type === 'golden') {
@@ -363,8 +369,13 @@ export const PitchRibbon: React.FC<PitchRibbonProps> = ({
           ctx.fillStyle = isActive ? c.primary : isPast ? 'rgba(207, 192, 255, 0.26)' : 'rgba(207, 192, 255, 0.56)';
         }
         ctx.fill();
-        ctx.strokeStyle = isActive ? '#ffffff' : 'rgba(255,255,255,0.2)';
-        ctx.lineWidth = isActive ? 1.5 : 1;
+        ctx.strokeStyle =
+          isActive && n.type === 'golden'
+            ? '#fff4cc'
+            : isActive
+              ? '#ffffff'
+              : 'rgba(255,255,255,0.2)';
+        ctx.lineWidth = isActive ? 1.6 : 1;
         ctx.stroke();
         if (isActive && !c.perfMode) {
           ctx.restore();
@@ -447,13 +458,72 @@ export const PitchRibbon: React.FC<PitchRibbonProps> = ({
           const disp = alignDisplayMidi(newest.midi, newest.timeMs);
           const hy = Math.max(padTop, Math.min(h - padBottom, midiToY(disp)));
           const err = newest.centError === null ? null : Math.abs(newest.centError);
+          const isInTune = err !== null && err <= p.centsTolerance;
+          const isGoldenHit = isInTune && activeGoldenNote;
           const headCol =
-            err === null ? c.primary : err <= p.centsTolerance ? c.hit : err <= p.centsTolerance * 1.9 ? c.close : c.miss;
+            isGoldenHit
+              ? '#ffd166'
+              : err === null
+                ? c.primary
+                : isInTune
+                  ? c.hit
+                  : err <= p.centsTolerance * 1.9
+                    ? c.close
+                    : c.miss;
+
+          // Golden-note hit sparkle pulse & in-tune ring ripple (skipped in Lite/performance mode!)
+          if (isInTune && p.showComboEffects && !c.perfMode) {
+            const tPhase = (performance.now() % 900) / 900;
+            const ringR = 11 + tPhase * (isGoldenHit ? 26 : 16);
+            ctx.save();
+            ctx.strokeStyle = isGoldenHit ? '#ffd166' : c.hit;
+            ctx.globalAlpha = (1 - tPhase) * (isGoldenHit ? 0.72 : 0.42);
+            ctx.lineWidth = isGoldenHit ? 2.4 : 1.6;
+            ctx.beginPath();
+            ctx.arc(playheadX, hy, ringR, 0, Math.PI * 2);
+            ctx.stroke();
+
+            if (isGoldenHit) {
+              // Crisp warm golden radial aura + 4-point star sparkles
+              const aura = ctx.createRadialGradient(playheadX, hy, 2, playheadX, hy, 32);
+              aura.addColorStop(0, 'rgba(255, 224, 130, 0.58)');
+              aura.addColorStop(0.55, 'rgba(255, 209, 102, 0.18)');
+              aura.addColorStop(1, 'rgba(255, 209, 102, 0)');
+              ctx.globalAlpha = 1;
+              ctx.fillStyle = aura;
+              ctx.beginPath();
+              ctx.arc(playheadX, hy, 32, 0, Math.PI * 2);
+              ctx.fill();
+
+              const spin = (performance.now() * 0.0022) % (Math.PI * 2);
+              for (let sIdx = 0; sIdx < 4; sIdx++) {
+                const ang = spin + sIdx * (Math.PI / 2);
+                const dist = 15 + Math.sin(performance.now() * 0.008 + sIdx * 1.4) * 5;
+                const sx = playheadX + Math.cos(ang) * dist;
+                const sy = hy + Math.sin(ang) * dist;
+                const sr = sIdx % 2 === 0 ? 4.4 : 3.2;
+                ctx.fillStyle = '#fff5cc';
+                ctx.globalAlpha = 0.85;
+                ctx.beginPath();
+                ctx.moveTo(sx, sy - sr);
+                ctx.lineTo(sx + sr * 0.35, sy - sr * 0.35);
+                ctx.lineTo(sx + sr, sy);
+                ctx.lineTo(sx + sr * 0.35, sy + sr * 0.35);
+                ctx.lineTo(sx, sy + sr);
+                ctx.lineTo(sx - sr * 0.35, sy + sr * 0.35);
+                ctx.lineTo(sx - sr, sy);
+                ctx.lineTo(sx - sr * 0.35, sy - sr * 0.35);
+                ctx.closePath();
+                ctx.fill();
+              }
+            }
+            ctx.restore();
+          }
 
           ctx.fillStyle = headCol;
-          ctx.globalAlpha = 0.28;
+          ctx.globalAlpha = isGoldenHit ? 0.36 : 0.28;
           ctx.beginPath();
-          ctx.arc(playheadX, hy, 12, 0, Math.PI * 2);
+          ctx.arc(playheadX, hy, isGoldenHit ? 14 : 12, 0, Math.PI * 2);
           ctx.fill();
           ctx.globalAlpha = 1;
 
@@ -461,7 +531,7 @@ export const PitchRibbon: React.FC<PitchRibbonProps> = ({
           ctx.arc(playheadX, hy, 7, 0, Math.PI * 2);
           ctx.fill();
           ctx.lineWidth = 2.2;
-          ctx.strokeStyle = '#ffffff';
+          ctx.strokeStyle = isGoldenHit ? '#fff8dc' : '#ffffff';
           ctx.stroke();
         }
       }
@@ -498,7 +568,7 @@ export const PitchRibbon: React.FC<PitchRibbonProps> = ({
   // Re-render once when static props change while idle
   useEffect(() => {
     drawRef.current();
-  }, [currentTimeMs, noteBlocks, referencePitch, transposeSemitones, octaveFold, centsTolerance, vocalRangeLowMidi, vocalRangeHighMidi, height, visible]);
+  }, [currentTimeMs, noteBlocks, referencePitch, transposeSemitones, octaveFold, centsTolerance, vocalRangeLowMidi, vocalRangeHighMidi, showComboEffects, height, visible]);
 
   // Run continuous 60fps loop ONLY when visible AND (playing or mic live)
   useEffect(() => {

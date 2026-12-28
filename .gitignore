@@ -1,0 +1,41 @@
+# Dependencies
+node_modules/
+
+# Build & Release outputs
+dist/
+dist-electron/
+release/
+*.tsbuildinfo
+
+# Local copyrighted / personal audio files
+*.flac
+*.mp3
+*.wav
+*.m4a
+*.aac
+*.ogg
+*.opus
+*.webm
+
+# Large optional binaries & AI models (downloaded on demand via Settings or GitHub Releases `models-v1`)
+resources/bin/yt-dlp.exe
+resources/models/fcpe.onnx
+resources/models/Kim_Vocal_2.onnx
+*.part
+
+# Keep tiny bundled SwiftF0 pitch model in git
+!resources/models/swift-f0.onnx
+
+# Env / Secrets / Logs
+.env
+.env.*
+!.env.example
+*.log
+npm-debug.log*
+
+# OS / Editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

@@ -1,0 +1,14 @@
+name: Feature Request
+description: Suggest an improvement, new lyrics provider, or vocal practice tool
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What would you like Cadence to do?
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Why would this help?

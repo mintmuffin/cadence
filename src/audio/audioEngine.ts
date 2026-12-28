@@ -427,14 +427,17 @@ export class CadenceAudioEngine {
     if (this.synthTimer) window.clearInterval(this.synthTimer);
     this.synthTimer = window.setInterval(() => {
       if (!this.ctx || !this.synthGain || !this.synthOsc || !this.synthOsc2) return;
+      if (!this.isPlaying) return;
       const now = this.ctx.currentTime;
-      const songMs = this.getCurrentTimeSec() * 1000;
       const effectiveSynthVol = this.soloMode === 'mix' ? this.synthMix * 0.24 : 0;
-      if (effectiveSynthVol < 0.004 || !this.isPlaying) {
-        this.synthGain.gain.setTargetAtTime(0, now, 0.018);
-        this.lastSynthMidi = null;
+      if (effectiveSynthVol < 0.004 || (this.refPitch.length === 0 && this.noteBlocks.length === 0)) {
+        if (this.lastSynthMidi !== null) {
+          this.synthGain.gain.setTargetAtTime(0, now, 0.018);
+          this.lastSynthMidi = null;
+        }
         return;
       }
+      const songMs = this.getCurrentTimeSec() * 1000;
       const target = getSynthTargetAtTime(
         songMs,
         this.refPitch,
@@ -443,20 +446,21 @@ export class CadenceAudioEngine {
         this.preferContinuousSynth
       );
       if (target === null) {
-        this.synthGain.gain.setTargetAtTime(0, now, 0.014);
-        this.lastSynthMidi = null;
+        if (this.lastSynthMidi !== null) {
+          this.synthGain.gain.setTargetAtTime(0, now, 0.014);
+          this.lastSynthMidi = null;
+        }
       } else {
         const freq = midiToFreq(target.midi);
         const isJump = this.lastSynthMidi === null || Math.abs(target.midi - this.lastSynthMidi) > 1.2;
         const glideTc = isJump ? 0.003 : 0.01;
-        // Shape synth volume subtly with actual vocal loudness envelope so quiet tails stay tucked!
         const envScale = Math.max(0.28, Math.min(1.0, Math.pow(target.rms, 0.65)));
         this.synthOsc.frequency.setTargetAtTime(freq, now, glideTc);
         this.synthOsc2.frequency.setTargetAtTime(freq * 2, now, glideTc);
         this.synthGain.gain.setTargetAtTime(effectiveSynthVol * envScale, now, 0.012);
         this.lastSynthMidi = target.midi;
       }
-    }, 12);
+    }, 24);
   }
 
   pause(): void {
@@ -561,23 +565,30 @@ export class CadenceAudioEngine {
       });
     };
 
-    // Optional live monitor with light studio reverb
+    // Optional live monitor with light studio reverb (lazy-created only when monitor is enabled!)
     this.monitorGainNode = ctx.createGain();
     this.monitorGainNode.gain.value = settings.monitorEnabled ? settings.monitorVolume * 0.65 : 0;
-    this.reverbNode = ctx.createConvolver();
-    this.reverbNode.buffer = createSoftReverbImpulse(ctx);
-    this.reverbWetGain = ctx.createGain();
-    this.reverbWetGain.gain.value = 0.22;
 
     this.micSource.connect(this.micGainNode);
     this.micGainNode.connect(this.micPitchNode);
     this.micPitchNode.connect(this.monitorGainNode);
     this.monitorGainNode.connect(ctx.destination);
-    this.monitorGainNode.connect(this.reverbNode);
-    this.reverbNode.connect(this.reverbWetGain);
-    this.reverbWetGain.connect(ctx.destination);
+    if (settings.monitorEnabled) {
+      this.ensureMonitorReverb();
+    }
 
     this.micActive = true;
+  }
+
+  private ensureMonitorReverb(): void {
+    if (!this.ctx || !this.monitorGainNode || this.reverbNode) return;
+    this.reverbNode = this.ctx.createConvolver();
+    this.reverbNode.buffer = createSoftReverbImpulse(this.ctx);
+    this.reverbWetGain = this.ctx.createGain();
+    this.reverbWetGain.gain.value = 0.22;
+    this.monitorGainNode.connect(this.reverbNode);
+    this.reverbNode.connect(this.reverbWetGain);
+    this.reverbWetGain.connect(this.ctx.destination);
   }
 
   applyMicSettings(settings: MicSettings): void {
@@ -588,6 +599,9 @@ export class CadenceAudioEngine {
     if (this.micPitchNode) {
       const linearGate = Math.pow(10, settings.noiseGateDb / 20);
       this.micPitchNode.port.postMessage({ noiseGateLinear: linearGate });
+    }
+    if (settings.monitorEnabled && this.monitorGainNode && !this.reverbNode) {
+      this.ensureMonitorReverb();
     }
     if (this.monitorGainNode && this.ctx) {
       this.monitorGainNode.gain.setTargetAtTime(

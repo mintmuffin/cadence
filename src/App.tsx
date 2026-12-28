@@ -22,6 +22,7 @@ import { extractMelodyFromAcapella } from './audio/yin';
 import { alignNotesToLyrics } from './audio/alignNotesToLyrics';
 import { applyPaletteToRoot, buildM3EPalette, extractSeedColorFromImage } from './theme/m3eTheme';
 import { getTargetMidiAtTime, signedCentError, uid } from './utils/music';
+import { isAndroidApp } from './platform/cadenceBridge';
 
 interface SampleAcc {
   songTimeMs: number;
@@ -31,6 +32,15 @@ interface SampleAcc {
 
 export const App: React.FC = () => {
   const [tab, setTab] = useState<NavTab>('stage');
+  const [visitedTabs, setVisitedTabs] = useState<Record<NavTab, boolean>>({
+    stage: true,
+    library: false,
+    acapella: false,
+    warmup: false,
+    guides: false,
+    settings: false,
+  });
+  const [themeKey, setThemeKey] = useState('dark-balanced');
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [songs, setSongs] = useState<SongRecord[]>([]);
   const [activeSongId, setActiveSongId] = useState<string>(DEMO_SONG_ID);
@@ -73,13 +83,27 @@ export const App: React.FC = () => {
   const activeSongRef = useRef<SongRecord | null>(null);
   const settingsRef = useRef<AppSettings | null>(null);
   const transposeRef = useRef(0);
+  const tabRef = useRef<NavTab>('stage');
+  const showMicWizardRef = useRef(false);
+  const syncLabOpenRef = useRef(false);
   const samplesRef = useRef<SampleAcc[]>([]);
+  const inTuneCountRef = useRef(0);
+  const liveTrailRef = useRef<LiveTrailPoint[]>([]);
+  const lastPitchUiEmitRef = useRef(0);
   const lastRecordingPathRef = useRef<string | undefined>(undefined);
 
   const activeSong = songs.find((s) => s.id === activeSongId) || songs[0] || null;
   activeSongRef.current = activeSong;
   settingsRef.current = settings;
   transposeRef.current = transpose;
+  tabRef.current = tab;
+  showMicWizardRef.current = showMicWizard;
+  syncLabOpenRef.current = Boolean(syncLabSong);
+
+  const switchTab = useCallback((next: NavTab) => {
+    setTab(next);
+    setVisitedTabs((prev) => (prev[next] ? prev : { ...prev, [next]: true }));
+  }, []);
 
   // Initial load: settings + library + built-in demo song
   useEffect(() => {
@@ -113,9 +137,12 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Apply Material 3 Expressive dynamic theme palette from album art
+  // Apply Material 3 Expressive dynamic theme palette & graphics quality tier
   useEffect(() => {
     if (!settings) return;
+    const gfx = settings.graphicsQuality || (isAndroidApp() ? 'performance' : 'balanced');
+    document.documentElement.setAttribute('data-graphics', gfx);
+
     const isDark =
       settings.themeMode === 'dark' ||
       (settings.themeMode === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
@@ -123,6 +150,7 @@ export const App: React.FC = () => {
     const applySeed = (hex: string) => {
       const vars = buildM3EPalette(hex, isDark);
       applyPaletteToRoot(vars, isDark);
+      setThemeKey(`${isDark ? 'd' : 'l'}-${gfx}-${hex}`);
     };
 
     const cover = activeSong?.coverDataUrl || activeSong?.coverUrl;
@@ -131,7 +159,7 @@ export const App: React.FC = () => {
     } else {
       applySeed(activeSong?.seedColor || settings.fallbackSeedColor);
     }
-  }, [settings?.themeMode, settings?.fallbackSeedColor, settings?.dynamicArtColor, activeSong?.id, activeSong?.coverDataUrl, activeSong?.coverUrl]);
+  }, [settings?.themeMode, settings?.graphicsQuality, settings?.fallbackSeedColor, settings?.dynamicArtColor, activeSong?.id, activeSong?.coverDataUrl, activeSong?.coverUrl]);
 
   // Load audio buffers whenever active song changes
   useEffect(() => {
@@ -144,7 +172,9 @@ export const App: React.FC = () => {
       setLoopRange(null);
       audioEngine.setLoopRange(null);
       setLiveTrail([]);
+      liveTrailRef.current = [];
       samplesRef.current = [];
+      inTuneCountRef.current = 0;
       setLiveScore(0);
 
       if (activeSong.isDemo) {
@@ -303,43 +333,59 @@ export const App: React.FC = () => {
     return session;
   }, []);
 
-  // Wire audio engine pitch & ended callbacks
+  // Wire audio engine pitch & ended callbacks (throttled ~12 Hz to React; mutable ref feeds 60fps Canvas!)
   useEffect(() => {
     audioEngine.onPitch = (evt) => {
-      setLiveRms(evt.rms);
-      setLiveFreq(evt.freq);
-      setLiveMidi(evt.midi);
-      setLiveConfidence(evt.confidence);
-
       const song = activeSongRef.current;
       const cfg = settingsRef.current;
-      if (evt.midi <= 0 || !cfg) {
-        setLiveCentError(null);
-        return;
-      }
+      if (!cfg) return;
 
-      const target = getTargetMidiAtTime(
-        evt.songTimeMs,
-        song?.noteBlocks,
-        song?.referencePitch,
-        transposeRef.current
-      );
-      const err = target !== null ? signedCentError(evt.midi, target, cfg.mic.octaveFold) : null;
-      setLiveCentError(err);
+      const target =
+        evt.midi > 0
+          ? getTargetMidiAtTime(
+              evt.songTimeMs,
+              song?.noteBlocks,
+              song?.referencePitch,
+              transposeRef.current
+            )
+          : null;
+      const err =
+        evt.midi > 0 && target !== null
+          ? signedCentError(evt.midi, target, cfg.mic.octaveFold)
+          : null;
 
-      if (audioEngine.getIsPlaying()) {
-        setLiveTrail((prev) => {
-          const next = [...prev, { timeMs: evt.songTimeMs, midi: evt.midi, centError: err }];
-          return next.length > 260 ? next.slice(next.length - 260) : next;
-        });
+      if (evt.midi > 0 && audioEngine.getIsPlaying()) {
+        const buf = liveTrailRef.current;
+        buf.push({ timeMs: evt.songTimeMs, midi: evt.midi, centError: err });
+        if (buf.length > 260) buf.splice(0, buf.length - 260);
 
         if (err !== null) {
           const inTune = Math.abs(err) <= cfg.mic.centsTolerance;
           samplesRef.current.push({ songTimeMs: evt.songTimeMs, centErr: err, inTune });
-          const recent = samplesRef.current;
-          const hits = recent.filter((x) => x.inTune).length;
-          setLiveScore((hits / recent.length) * 100);
+          if (inTune) inTuneCountRef.current++;
         }
+      }
+
+      // Skip all React setState calls when no pitch readout UI is visible
+      const needsUi =
+        tabRef.current === 'stage' ||
+        tabRef.current === 'warmup' ||
+        showMicWizardRef.current;
+      if (!needsUi) return;
+
+      const now = performance.now();
+      if (now - lastPitchUiEmitRef.current < 75) return;
+      lastPitchUiEmitRef.current = now;
+
+      setLiveRms(evt.rms);
+      setLiveFreq(evt.freq);
+      setLiveMidi(evt.midi);
+      setLiveConfidence(evt.confidence);
+      setLiveCentError(err);
+
+      const total = samplesRef.current.length;
+      if (total > 0 && audioEngine.getIsPlaying()) {
+        setLiveScore((inTuneCountRef.current / total) * 100);
       }
     };
 
@@ -368,13 +414,13 @@ export const App: React.FC = () => {
     };
   }, [buildSessionReport, recording]);
 
-  // Smooth playback clock polling
+  // Playback clock polling (~20 Hz, only when Stage/SyncLab is visible; PitchRibbon runs its own 60fps clock!)
   useEffect(() => {
     const id = window.setInterval(() => {
-      if (audioEngine.getIsPlaying()) {
-        setCurrentTimeSec(audioEngine.getCurrentTimeSec());
-      }
-    }, 32);
+      if (!audioEngine.getIsPlaying()) return;
+      if (tabRef.current !== 'stage' && !syncLabOpenRef.current) return;
+      setCurrentTimeSec(audioEngine.getCurrentTimeSec());
+    }, 50);
     return () => window.clearInterval(id);
   }, []);
 
@@ -614,171 +660,174 @@ export const App: React.FC = () => {
       <div className="workspace-body">
         <SidebarRail
           active={tab}
-          onChange={setTab}
+          onChange={switchTab}
           onAutoSearch={() => setShowAutoSearch(true)}
           onQuickAddSong={() => {
-            setTab('library');
+            switchTab('library');
             setShowAddModal(true);
           }}
-          onImportKaraoke={() => setTab('library')}
+          onImportKaraoke={() => switchTab('library')}
           onOpenMicWizard={() => setShowMicWizard(true)}
           micActive={micActive}
         />
 
         <main className="main-content glass-surface">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={tab}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-              style={{ height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }}
-            >
-              {tab === 'stage' && (
-                <PracticeStage
-                  song={activeSong}
-                  isPlaying={isPlaying}
-                  currentTimeSec={currentTimeSec}
-                  durationSec={durationSec}
-                  liveTrail={liveTrail}
-                  liveMidi={liveMidi}
-                  targetMidi={currentTargetMidi}
-                  liveCentError={liveCentError}
-                  micActive={micActive}
-                  recording={recording}
-                  transpose={transpose}
-                  speed={speed}
-                  instMix={instMix}
-                  guideMix={guideMix}
-                  synthMix={synthMix}
-                  soloMode={soloMode}
-                  octaveFold={settings.mic.octaveFold}
-                  centsTolerance={settings.mic.centsTolerance}
-                  vocalRangeLow={settings.vocalRangeLowMidi}
-                  vocalRangeHigh={settings.vocalRangeHighMidi}
-                  loopRange={loopRange}
-                  liveScore={liveScore}
-                  onTogglePlay={handleTogglePlay}
-                  onSeek={handleSeek}
-                  onTranspose={(delta) => {
-                    setTranspose((prev) => {
-                      const next = Math.max(-6, Math.min(6, prev + delta));
-                      audioEngine.setTranspose(next);
-                      return next;
-                    });
-                  }}
-                  onSpeed={(rate) => {
-                    setSpeed(rate);
-                    audioEngine.setPlaybackRate(rate);
-                  }}
-                  onMixChange={(i, g, s, solo) => {
-                    setInstMix(i);
-                    setGuideMix(g);
-                    setSynthMix(s);
-                    if (solo) setSoloMode(solo);
-                    audioEngine.setMix(i, g, s, solo);
-                  }}
-                  onToggleLoopLine={(startSec, endSec) => {
-                    const r = { startSec, endSec };
-                    setLoopRange(r);
-                    audioEngine.setLoopRange(r);
-                    handleSeek(startSec);
-                  }}
-                  onClearLoop={() => {
-                    setLoopRange(null);
-                    audioEngine.setLoopRange(null);
-                  }}
-                  onToggleRecord={handleToggleRecord}
-                  onOpenLyrics={() => activeSong && setLyricsModalSong(activeSong)}
-                  onOpenSyncLab={() => activeSong && setSyncLabSong(activeSong)}
-                  onOpenMicWizard={() => setShowMicWizard(true)}
-                  onOpenReport={async () => {
-                    const sess = await buildSessionReport(false);
-                    if (sess) setReportSession(sess);
-                  }}
-                  showRomanization={settings.showRomanization !== false}
-                  onToggleRomanization={() =>
-                    handleUpdateSettings({
-                      ...settings,
-                      showRomanization: settings.showRomanization === false,
-                    })
-                  }
-                  onUpgradePitch={handleUpgradePitch}
-                  upgradingPitch={upgradingPitch}
-                  pitchEngine={settings.pitchEngine || 'fcpe'}
-                  synthGuideMode={settings.synthGuideMode || 'exact'}
-                  onSynthGuideModeChange={(mode) =>
-                    handleUpdateSettings({ ...settings, synthGuideMode: mode })
-                  }
-                  onAlignNotesToLyrics={handleAlignNotesToLyrics}
-                />
-              )}
+          {/* Keep visited tabs mounted for instant 0ms tab switching (no unmount/remount or IPC stalls!) */}
+          <div style={{ display: tab === 'stage' ? 'flex' : 'none', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+            <PracticeStage
+              song={activeSong}
+              isPlaying={isPlaying}
+              visible={tab === 'stage'}
+              themeKey={themeKey}
+              currentTimeSec={currentTimeSec}
+              durationSec={durationSec}
+              liveTrail={liveTrail}
+              liveTrailRef={liveTrailRef}
+              liveMidi={liveMidi}
+              targetMidi={currentTargetMidi}
+              liveCentError={liveCentError}
+              micActive={micActive}
+              recording={recording}
+              transpose={transpose}
+              speed={speed}
+              instMix={instMix}
+              guideMix={guideMix}
+              synthMix={synthMix}
+              soloMode={soloMode}
+              octaveFold={settings.mic.octaveFold}
+              centsTolerance={settings.mic.centsTolerance}
+              vocalRangeLow={settings.vocalRangeLowMidi}
+              vocalRangeHigh={settings.vocalRangeHighMidi}
+              loopRange={loopRange}
+              liveScore={liveScore}
+              onTogglePlay={handleTogglePlay}
+              onSeek={handleSeek}
+              onTranspose={(delta) => {
+                setTranspose((prev) => {
+                  const next = Math.max(-6, Math.min(6, prev + delta));
+                  audioEngine.setTranspose(next);
+                  return next;
+                });
+              }}
+              onSpeed={(rate) => {
+                setSpeed(rate);
+                audioEngine.setPlaybackRate(rate);
+              }}
+              onMixChange={(i, g, s, solo) => {
+                setInstMix(i);
+                setGuideMix(g);
+                setSynthMix(s);
+                if (solo) setSoloMode(solo);
+                audioEngine.setMix(i, g, s, solo);
+              }}
+              onToggleLoopLine={(startSec, endSec) => {
+                const r = { startSec, endSec };
+                setLoopRange(r);
+                audioEngine.setLoopRange(r);
+                handleSeek(startSec);
+              }}
+              onClearLoop={() => {
+                setLoopRange(null);
+                audioEngine.setLoopRange(null);
+              }}
+              onToggleRecord={handleToggleRecord}
+              onOpenLyrics={() => activeSong && setLyricsModalSong(activeSong)}
+              onOpenSyncLab={() => activeSong && setSyncLabSong(activeSong)}
+              onOpenMicWizard={() => setShowMicWizard(true)}
+              onOpenReport={async () => {
+                const sess = await buildSessionReport(false);
+                if (sess) setReportSession(sess);
+              }}
+              showRomanization={settings.showRomanization !== false}
+              onToggleRomanization={() =>
+                handleUpdateSettings({
+                  ...settings,
+                  showRomanization: settings.showRomanization === false,
+                })
+              }
+              onUpgradePitch={handleUpgradePitch}
+              upgradingPitch={upgradingPitch}
+              pitchEngine={settings.pitchEngine || 'fcpe'}
+              synthGuideMode={settings.synthGuideMode || 'exact'}
+              onSynthGuideModeChange={(mode) =>
+                handleUpdateSettings({ ...settings, synthGuideMode: mode })
+              }
+              onAlignNotesToLyrics={handleAlignNotesToLyrics}
+            />
+          </div>
 
-              {tab === 'library' && (
-                <LibraryView
-                  songs={songs}
-                  activeSongId={activeSongId}
-                  onSelectSong={(s) => {
-                    setActiveSongId(s.id);
-                    setTab('stage');
-                  }}
-                  onSaveSong={handleSaveSong}
-                  onDeleteSong={handleDeleteSong}
-                  onOpenLyrics={(s) => setLyricsModalSong(s)}
-                  onOpenSyncLab={(s) => {
-                    setActiveSongId(s.id);
-                    setSyncLabSong(s);
-                  }}
-                  showAddModal={showAddModal}
-                  onOpenAddModal={() => setShowAddModal(true)}
-                  onCloseAddModal={() => setShowAddModal(false)}
-                  pitchEngine={settings.pitchEngine || 'fcpe'}
-                />
-              )}
+          {visitedTabs.library && (
+            <div style={{ display: tab === 'library' ? 'flex' : 'none', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+              <LibraryView
+                songs={songs}
+                activeSongId={activeSongId}
+                onSelectSong={(s) => {
+                  setActiveSongId(s.id);
+                  switchTab('stage');
+                }}
+                onSaveSong={handleSaveSong}
+                onDeleteSong={handleDeleteSong}
+                onOpenLyrics={(s) => setLyricsModalSong(s)}
+                onOpenSyncLab={(s) => {
+                  setActiveSongId(s.id);
+                  setSyncLabSong(s);
+                }}
+                showAddModal={showAddModal}
+                onOpenAddModal={() => setShowAddModal(true)}
+                onCloseAddModal={() => setShowAddModal(false)}
+                pitchEngine={settings.pitchEngine || 'fcpe'}
+              />
+            </div>
+          )}
 
-              {tab === 'acapella' && (
-                <AcapellaLabView
-                  outputDeviceId={settings.outputDeviceId || 'default'}
-                  pitchEngine={settings.pitchEngine || 'fcpe'}
-                  onAddToLibrary={async (song) => {
-                    await handleSaveSong(song);
-                    setActiveSongId(song.id);
-                    setTab('stage');
-                  }}
-                />
-              )}
+          {visitedTabs.acapella && (
+            <div style={{ display: tab === 'acapella' ? 'flex' : 'none', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+              <AcapellaLabView
+                outputDeviceId={settings.outputDeviceId || 'default'}
+                pitchEngine={settings.pitchEngine || 'fcpe'}
+                onAddToLibrary={async (song) => {
+                  await handleSaveSong(song);
+                  setActiveSongId(song.id);
+                  switchTab('stage');
+                }}
+              />
+            </div>
+          )}
 
-              {tab === 'warmup' && (
-                <WarmupView
-                  micActive={micActive}
-                  liveMidi={liveMidi}
-                  liveConfidence={liveConfidence}
-                  octaveFold={settings.mic.octaveFold}
-                  vocalRangeLow={settings.vocalRangeLowMidi}
-                  vocalRangeHigh={settings.vocalRangeHighMidi}
-                  onToggleMic={handleToggleMic}
-                  onSaveRange={(low, high) =>
-                    handleUpdateSettings({ ...settings, vocalRangeLowMidi: low, vocalRangeHighMidi: high })
-                  }
-                />
-              )}
+          {visitedTabs.warmup && (
+            <div style={{ display: tab === 'warmup' ? 'flex' : 'none', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+              <WarmupView
+                micActive={micActive}
+                liveMidi={liveMidi}
+                liveConfidence={liveConfidence}
+                octaveFold={settings.mic.octaveFold}
+                vocalRangeLow={settings.vocalRangeLowMidi}
+                vocalRangeHigh={settings.vocalRangeHighMidi}
+                onToggleMic={handleToggleMic}
+                onSaveRange={(low, high) =>
+                  handleUpdateSettings({ ...settings, vocalRangeLowMidi: low, vocalRangeHighMidi: high })
+                }
+              />
+            </div>
+          )}
 
-              {tab === 'guides' && (
-                <GuidesView
-                  onOpenMicWizard={() => setShowMicWizard(true)}
-                  onOpenLibrary={() => {
-                    setTab('library');
-                    setShowAddModal(true);
-                  }}
-                />
-              )}
+          {visitedTabs.guides && (
+            <div style={{ display: tab === 'guides' ? 'flex' : 'none', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+              <GuidesView
+                onOpenMicWizard={() => setShowMicWizard(true)}
+                onOpenLibrary={() => {
+                  switchTab('library');
+                  setShowAddModal(true);
+                }}
+              />
+            </div>
+          )}
 
-              {tab === 'settings' && (
-                <SettingsView settings={settings} onChange={handleUpdateSettings} />
-              )}
-            </motion.div>
-          </AnimatePresence>
+          {visitedTabs.settings && (
+            <div style={{ display: tab === 'settings' ? 'flex' : 'none', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+              <SettingsView settings={settings} onChange={handleUpdateSettings} />
+            </div>
+          )}
         </main>
       </div>
 
@@ -885,19 +934,7 @@ export const App: React.FC = () => {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 14, scale: 0.96 }}
               transition={{ type: 'spring', stiffness: 360, damping: 26 }}
-              className="glass-strong"
-              style={{
-                position: 'fixed',
-                right: 26,
-                bottom: 24,
-                zIndex: 140,
-                padding: '10px 14px',
-                borderRadius: 999,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 10,
-                borderColor: 'var(--md-primary-glow)',
-              }}
+              className="glass-strong updater-toast"
             >
               <Sparkles size={15} color="var(--md-primary)" />
               <span style={{ fontSize: 12.5, fontWeight: 700 }}>

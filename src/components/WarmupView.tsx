@@ -97,34 +97,34 @@ export const WarmupView: React.FC<WarmupViewProps> = ({
         </button>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1.25fr 1fr', gap: 20 }}>
+      <div className="warmup-grid">
         {/* Pitch Match Trainer */}
-        <div className="expressive-card" style={{ padding: 28, display: 'flex', flexDirection: 'column', gap: 22, alignItems: 'center' }}>
-          <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div className="expressive-card warmup-card" style={{ display: 'flex', flexDirection: 'column', gap: 20, alignItems: 'center' }}>
+          <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <strong style={{ fontSize: 16 }}>Pitch-Match Trainer</strong>
             <span className="chip hit tabular">Streak: {streak}</span>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 28 }}>
+          <div className="warmup-match-row">
             <motion.div
-              animate={{ scale: inTune ? 1.12 : 1 }}
-              transition={{ type: 'spring', stiffness: 400, damping: 16 }}
+              animate={{ scale: inTune ? 1.08 : 1 }}
+              transition={{ type: 'spring', stiffness: 400, damping: 20 }}
             >
               <ShapeBadge
                 shape={inTune ? 'sunnyBurst' : 'cookie7'}
-                size={132}
+                size={118}
                 fill={inTune ? 'var(--pitch-hit)' : 'var(--md-primary-container)'}
               >
                 <div style={{ textAlign: 'center', color: inTune ? '#121814' : 'var(--md-on-primary-container)' }}>
-                  <div style={{ fontSize: 36, fontWeight: 900, lineHeight: 1 }}>{midiToNoteName(targetMidi)}</div>
-                  <div style={{ fontSize: 11, fontWeight: 700, opacity: 0.85, marginTop: 4 }}>TARGET</div>
+                  <div style={{ fontSize: 32, fontWeight: 900, lineHeight: 1 }}>{midiToNoteName(targetMidi)}</div>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, opacity: 0.85, marginTop: 4 }}>TARGET</div>
                 </div>
               </ShapeBadge>
             </motion.div>
 
             <div style={{ textAlign: 'center' }}>
               <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>You're singing</div>
-              <div className="tabular" style={{ fontSize: 38, fontWeight: 800, color: inTune ? 'var(--pitch-hit)' : 'var(--md-on-surface)' }}>
+              <div className="tabular warmup-note-big" style={{ fontSize: 38, fontWeight: 800, color: inTune ? 'var(--pitch-hit)' : 'var(--md-on-surface)' }}>
                 {micActive && liveMidi > 0 ? midiToNoteName(liveMidi) : '—'}
               </div>
               <div className="tabular" style={{ fontSize: 13, color: err === null ? 'var(--md-on-surface-variant)' : inTune ? 'var(--pitch-hit)' : 'var(--pitch-close)' }}>
@@ -177,7 +177,7 @@ export const WarmupView: React.FC<WarmupViewProps> = ({
         </div>
 
         {/* Vocal Range Finder */}
-        <div className="expressive-card" style={{ padding: 26, display: 'flex', flexDirection: 'column', gap: 18 }}>
+        <div className="expressive-card warmup-card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div>
             <strong style={{ fontSize: 16 }}>Quick Vocal Range Finder</strong>
             <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--md-on-surface-variant)' }}>
@@ -185,7 +185,7 @@ export const WarmupView: React.FC<WarmupViewProps> = ({
             </p>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          <div className="grid-2">
             <div style={{ padding: 16, borderRadius: 22, background: rangeMode === 'low' ? 'var(--md-primary-soft)' : 'rgba(255,255,255,0.04)', border: rangeMode === 'low' ? '1px solid var(--md-primary)' : '1px solid var(--md-glass-border)' }}>
               <div style={{ fontSize: 11, color: 'var(--md-on-surface-variant)', fontWeight: 700 }}>LOWEST NOTE</div>
               <div className="tabular" style={{ fontSize: 32, fontWeight: 900, margin: '6px 0' }}>

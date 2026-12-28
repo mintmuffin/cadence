@@ -255,7 +255,7 @@ export const SyncLabModal: React.FC<SyncLabModalProps> = ({
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           {/* Audition Mode + Auto Align Row */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <button className="btn-primary" style={{ padding: '9px 16px' }} onClick={onTogglePlay}>
                 {isPlaying ? <Pause size={15} /> : <Play size={15} />}
                 {isPlaying ? 'Pause' : 'Play'}
@@ -370,7 +370,7 @@ export const SyncLabModal: React.FC<SyncLabModalProps> = ({
           </div>
 
           {/* Options */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+          <div className="grid-3">
             <div className="expressive-card" style={{ padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
               <span style={{ fontSize: 12, fontWeight: 700 }} title="Frequency-domain optimal linear cancellation — fixes EQ tilt & sub-sample lag">Spectral H(f)</span>
               <button
@@ -410,7 +410,7 @@ export const SyncLabModal: React.FC<SyncLabModalProps> = ({
             </div>
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <div className="grid-2">
             <button className="btn-tonal" disabled={busy} onClick={handleSaveAndRerender}>
               {busy ? 'Working…' : 'Save H(f) Phase Guide'}
             </button>

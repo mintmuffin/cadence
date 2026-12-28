@@ -9,6 +9,10 @@ class CadencePitchProcessor extends AudioWorkletProcessor {
     this.bufferSize = 2048;
     this.hopSize = 512;
     this.buf = new Float32Array(this.bufferSize);
+    this.frameBuf = new Float32Array(this.bufferSize);
+    this.diffBuf = new Float32Array((this.bufferSize >> 1) + 1);
+    this.cmndfBuf = new Float32Array((this.bufferSize >> 1) + 1);
+    this.lastWasSilent = false;
     this.writePos = 0;
     this.samplesSinceEmit = 0;
     this.noiseGateLinear = 0.004;
@@ -32,8 +36,8 @@ class CadencePitchProcessor extends AudioWorkletProcessor {
     const maxTau = Math.min(half - 2, Math.floor(sr / 68));
     if (maxTau <= minTau) return { freq: 0, confidence: 0, rms };
 
-    // YIN cumulative mean normalized difference
-    const diff = new Float32Array(maxTau + 1);
+    // YIN cumulative mean normalized difference (reusing pre-allocated buffers)
+    const diff = this.diffBuf;
     for (let tau = 1; tau <= maxTau; tau++) {
       let sum = 0;
       for (let i = 0; i < half; i += 2) {
@@ -43,7 +47,7 @@ class CadencePitchProcessor extends AudioWorkletProcessor {
       diff[tau] = sum;
     }
 
-    const cmndf = new Float32Array(maxTau + 1);
+    const cmndf = this.cmndfBuf;
     cmndf[0] = 1;
     let running = 0;
     for (let tau = 1; tau <= maxTau; tau++) {
@@ -105,12 +109,16 @@ class CadencePitchProcessor extends AudioWorkletProcessor {
       this.samplesSinceEmit++;
       if (this.samplesSinceEmit >= this.hopSize) {
         this.samplesSinceEmit = 0;
-        const frame = new Float32Array(this.bufferSize);
+        const frame = this.frameBuf;
         const tail = this.bufferSize - this.writePos;
         frame.set(this.buf.subarray(this.writePos), 0);
         frame.set(this.buf.subarray(0, this.writePos), tail);
         const result = this.detectPitch(frame, sampleRate);
-        this.port.postMessage(result);
+        const isSilent = result.freq === 0 && result.rms < this.noiseGateLinear;
+        if (!isSilent || !this.lastWasSilent) {
+          this.port.postMessage(result);
+        }
+        this.lastWasSilent = isSilent;
       }
     }
     return true;
@@ -186,7 +194,7 @@ class CadencePitchShifter extends AudioWorkletProcessor {
       if (p2 >= 1) p2 -= 1;
 
       const w1 = 0.5 - 0.5 * Math.cos(2 * Math.PI * p1);
-      const w2 = 0.5 - 0.5 * Math.cos(2 * Math.PI * p2);
+      const w2 = 1.0 - w1;
 
       const d1 = p1 * grain + 64;
       const d2 = p2 * grain + 64;

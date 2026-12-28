@@ -36,7 +36,7 @@
 
 ## Install on Android (Phone APK — `arm64-v8a`)
 
-1. Download **`Cadence-android-v0.1.0.apk`** from the **[Latest Release](https://github.com/mintmuffin/cadence/releases/latest)** and install it on your phone (allow "Install unknown apps" when prompted).
+1. Download **`Cadence-android-v0.1.1.apk`** from the **[Latest Release](https://github.com/mintmuffin/cadence/releases/latest)** and install it on your phone (allow "Install unknown apps" when prompted).
 2. Uses **mobile-optimized engines** so it runs cool and fast without burning battery:
    - **SwiftF0 (132 KB)** native ONNX Runtime Android pitch extraction (always ready offline).
    - **Smart Phase Inversion (`Full − Inst`)** + instant **Mid/Side Center-Cancel DSP** instead of heavy desktop `Kim_Vocal_2.onnx`.

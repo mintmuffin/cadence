@@ -9,7 +9,7 @@ export interface OnlineKaraokeHit {
   usdbSongId?: string;
 }
 
-const USER_AGENT = 'CadenceKaraoke/0.1.0 (https://github.com/mintmuffin/cadence)';
+const USER_AGENT = 'CadenceKaraoke/0.1.1 (https://github.com/mintmuffin/cadence)';
 
 async function fetchTimeout(url: string, init: RequestInit = {}, timeoutMs = 9000): Promise<Response> {
   const ctrl = new AbortController();

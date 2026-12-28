@@ -25,7 +25,7 @@ import { nativeFetch } from '../shared/capacitorHttp';
 
 const GITHUB_OWNER = 'mintmuffin';
 const GITHUB_REPO = 'cadence';
-const APP_VERSION = '0.1.0';
+const APP_VERSION = '0.1.1';
 const DATA_ROOT = 'cadence-data';
 const DB_PATH = `${DATA_ROOT}/library.json`;
 const SONGS_DIR = `${DATA_ROOT}/songs`;
@@ -76,6 +76,7 @@ export function isAndroidApp(): boolean {
 function defaultSettings(): AppSettings {
   return {
     themeMode: 'dark',
+    graphicsQuality: 'performance',
     fallbackSeedColor: '#a88bff',
     dynamicArtColor: true,
     outputDeviceId: 'default',

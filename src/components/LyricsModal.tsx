@@ -230,9 +230,9 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ song, onApply, onApply
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95 }}
         transition={{ type: 'spring', stiffness: 360, damping: 26 }}
-        className="modal-sheet glass-strong"
+        className="modal-sheet glass-strong lyrics-modal-sheet"
         onClick={(e) => e.stopPropagation()}
-        style={{ width: 'min(940px, 95vw)', height: '84vh' }}
+        style={{ width: 'min(940px, 95vw)', height: '84dvh' }}
       >
         <div className="modal-header">
           <div>
@@ -315,7 +315,7 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ song, onApply, onApply
                   </span>
                 </div>
               ) : (
-                <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, minHeight: 0 }}>
+                <div className="grid-2" style={{ flex: 1, minHeight: 0 }}>
                   {/* Candidate List */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8, overflowY: 'auto', paddingRight: 4 }}>
                     {allCandidates.length === 0 && (
@@ -573,16 +573,16 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ song, onApply, onApply
 
               {/* Tap-to-Sync */}
               <div className="expressive-card" style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 12, minHeight: 0 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                   <div>
                     <strong style={{ fontSize: 14, display: 'flex', alignItems: 'center', gap: 7 }}>
                       <Keyboard size={16} color="var(--md-tertiary)" /> Tap-to-Sync Editor
                     </strong>
                     <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
-                      Play the song and tap <strong>Spacebar</strong> as each lyric line begins.
+                      Play the song and tap <strong>Spacebar</strong> or <strong>Tap Line</strong> as each lyric line begins.
                     </p>
                   </div>
-                  <div style={{ display: 'flex', gap: 8 }}>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <button className="btn-tonal" onClick={startTapSync}>
                       {syncActive ? 'Restart Sync' : 'Start Tap-to-Sync'}
                     </button>

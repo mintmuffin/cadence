@@ -152,7 +152,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange }
           <strong style={{ fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
             <Headphones size={18} color="var(--md-primary)" /> Sound Devices (Input &amp; Output)
           </strong>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {labelsHidden && (
               <button className="btn-glass" style={{ padding: '7px 13px', fontSize: 12 }} onClick={unlockDeviceLabels}>
                 <Mic2 size={14} /> Show Device Names
@@ -255,6 +255,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange }
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
           <div>
+            <div style={{ fontSize: 14, fontWeight: 700 }}>Graphics Quality</div>
+            <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+              Lite disables blur &amp; glow passes for smooth 60fps on phones · Balanced keeps crisp frosted glass · Ultra enables full blur
+            </div>
+          </div>
+          <div className="connected-group">
+            {(
+              [
+                { id: 'performance', label: 'Lite' },
+                { id: 'balanced', label: 'Balanced' },
+                { id: 'high', label: 'Ultra' },
+              ] as const
+            ).map((g) => {
+              const cur = settings.graphicsQuality || (isAndroidApp() ? 'performance' : 'balanced');
+              return (
+                <button
+                  key={g.id}
+                  className={`connected-btn ${cur === g.id ? 'active' : ''}`}
+                  onClick={() => onChange({ ...settings, graphicsQuality: g.id })}
+                >
+                  {g.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+          <div>
             <div style={{ fontSize: 14, fontWeight: 700 }}>Dynamic Album Art Colors</div>
             <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>Extract HCT tonal palette & frosted tint from cover art</div>
           </div>
@@ -269,7 +298,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange }
 
         <div>
           <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>Fallback Seed Color</div>
-          <div style={{ display: 'flex', gap: 10 }}>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             {SEED_SWATCHES.map((hex) => {
               const active = settings.fallbackSeedColor.toLowerCase() === hex.toLowerCase();
               return (
@@ -378,7 +407,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange }
               Offline morphological analyzer (handles は→wa, へ→e, を→o, kanji &amp; word timing automatically)
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <div className="connected-group">
               <button
                 className={`connected-btn ${settings.romanizeStyle !== 'macron' ? 'active' : ''}`}
@@ -412,7 +441,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange }
           <Globe size={18} color="var(--pitch-hit)" /> Lyrics Providers (All 7 Platforms)
         </strong>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 10 }}>
+        <div className="provider-grid">
           {PROVIDER_INFO.map((p) => {
             const enabled = settings.lyricsProviders.enabled[p.id] !== false;
             return (
@@ -482,7 +511,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange }
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 12 }}>
+        <div className="grid-2-auto">
           <div>
             <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--md-on-surface-variant)', display: 'block', marginBottom: 4 }}>
               Apple Music Bearer Token (optional direct API)
@@ -507,7 +536,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange }
               onChange={(e) => updateLp({ appleMusicMediaUserToken: e.target.value })}
             />
           </div>
-          <div style={{ width: 90 }}>
+          <div className="storefront-field">
             <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--md-on-surface-variant)', display: 'block', marginBottom: 4 }}>
               Storefront
             </label>
@@ -518,7 +547,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange }
             />
           </div>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginTop: 4 }}>
+        <div className="grid-2" style={{ marginTop: 4 }}>
           <div>
             <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--md-on-surface-variant)', display: 'block', marginBottom: 4 }}>
               USDB Username (optional — UltraStar .txt online search)
@@ -593,7 +622,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange }
                       {item.description}
                     </div>
                   </div>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                     {isOptional && item.downloading && (
                       <button
                         className="btn-glass"

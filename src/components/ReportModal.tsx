@@ -85,17 +85,14 @@ export const ReportModal: React.FC<ReportModalProps> = ({ song, session, outputD
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
           {/* Hero Score Card */}
           <div
-            className="expressive-card"
+            className="expressive-card report-hero"
             style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 24,
               background: 'var(--md-primary-soft)',
             }}
           >
-            <ShapeBadge shape="cookie9" size={108} fill={scoreColor}>
+            <ShapeBadge shape="cookie9" size={96} fill={scoreColor}>
               <div style={{ textAlign: 'center', color: '#14111d' }}>
-                <div className="tabular" style={{ fontSize: 32, fontWeight: 900, lineHeight: 1 }}>
+                <div className="tabular" style={{ fontSize: 30, fontWeight: 900, lineHeight: 1 }}>
                   {Math.round(session.overallScore)}
                 </div>
                 <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
@@ -104,8 +101,8 @@ export const ReportModal: React.FC<ReportModalProps> = ({ song, session, outputD
               </div>
             </ShapeBadge>
 
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 10, width: '100%' }}>
+              <div className="report-stats-grid">
                 <div style={{ background: 'rgba(0,0,0,0.2)', borderRadius: 16, padding: '10px 12px' }}>
                   <div style={{ fontSize: 11, color: 'var(--md-on-surface-variant)' }}>Pitch</div>
                   <div className="tabular" style={{ fontSize: 20, fontWeight: 800 }}>{Math.round(session.pitchScore)}%</div>
@@ -129,7 +126,7 @@ export const ReportModal: React.FC<ReportModalProps> = ({ song, session, outputD
 
           {/* Recorded Take Playback */}
           {takeUrl && (
-            <div className="expressive-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: 14 }}>
+            <div className="expressive-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: 14, flexWrap: 'wrap', gap: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <Award size={18} color="var(--md-tertiary)" />
                 <div>
@@ -174,7 +171,8 @@ export const ReportModal: React.FC<ReportModalProps> = ({ song, session, outputD
                       style={{
                         display: 'flex',
                         alignItems: 'center',
-                        gap: 12,
+                        flexWrap: 'wrap',
+                        gap: 10,
                         padding: '11px 14px',
                         borderRadius: 18,
                         border: '1px solid var(--md-glass-border)',
@@ -183,11 +181,11 @@ export const ReportModal: React.FC<ReportModalProps> = ({ song, session, outputD
                         textAlign: 'left',
                       }}
                     >
-                      <span className="tabular" style={{ fontSize: 11, color: 'var(--md-on-surface-variant)', minWidth: 42 }}>
+                      <span className="tabular" style={{ fontSize: 11, color: 'var(--md-on-surface-variant)', minWidth: 38 }}>
                         {formatTime(ls.startMs / 1000)}
                       </span>
-                      <span style={{ flex: 1, fontSize: 13, fontWeight: 600 }}>{ls.text}</span>
-                      <div style={{ width: 90, height: 8, borderRadius: 99, background: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}>
+                      <span style={{ flex: '1 1 140px', fontSize: 13, fontWeight: 600 }}>{ls.text}</span>
+                      <div style={{ width: 64, height: 8, borderRadius: 99, background: 'rgba(255,255,255,0.08)', overflow: 'hidden', flexShrink: 0 }}>
                         <div style={{ width: `${Math.round(ls.accuracy)}%`, height: '100%', background: col, borderRadius: 99 }} />
                       </div>
                       <span className="tabular" style={{ fontSize: 12, fontWeight: 800, color: col, minWidth: 38, textAlign: 'right' }}>

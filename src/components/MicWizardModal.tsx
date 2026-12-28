@@ -157,8 +157,8 @@ export const MicWizardModal: React.FC<MicWizardModalProps> = ({
           )}
 
           {/* Device selector + Toggle */}
-          <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end' }}>
-            <div style={{ flex: 1 }}>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+            <div style={{ flex: 1, minWidth: 180 }}>
               <label style={{ fontSize: 12, fontWeight: 700, color: 'var(--md-on-surface-variant)', display: 'block', marginBottom: 6 }}>
                 Input Device
               </label>
@@ -242,7 +242,7 @@ export const MicWizardModal: React.FC<MicWizardModalProps> = ({
               />
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+            <div className="grid-2">
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6 }}>
                   <span>Input Gain</span>
@@ -297,7 +297,7 @@ export const MicWizardModal: React.FC<MicWizardModalProps> = ({
               value={settings.latencyOffsetMs}
               onChange={(e) => onUpdate({ ...settings, latencyOffsetMs: parseInt(e.target.value, 10) })}
             />
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 12 }}>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 12, flexWrap: 'wrap' }}>
               <button className="btn-glass" onClick={runLatencyTest} disabled={calibrating}>
                 {calibrating ? 'Listening…' : 'Run Beep Sync Test'}
               </button>
@@ -311,7 +311,7 @@ export const MicWizardModal: React.FC<MicWizardModalProps> = ({
           </div>
 
           {/* Live Monitoring & Octave Fold */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          <div className="grid-2">
             <div className="expressive-card" style={{ padding: 14 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                 <span style={{ fontSize: 13, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>

@@ -360,16 +360,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       </div>
 
       {/* Song Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))', gap: 16 }}>
+      <div className="song-grid">
         {songs.map((song) => {
           const isCurrent = song.id === activeSongId;
           const cover = song.coverDataUrl || song.coverUrl;
           return (
-            <motion.div
+            <div
               key={song.id}
-              layout
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
               className="expressive-card interactive"
               style={{
                 padding: 18,
@@ -462,7 +459,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </button>
                 )}
               </div>
-            </motion.div>
+            </div>
           );
         })}
       </div>
@@ -496,7 +493,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 {error && <div className="chip miss" style={{ padding: '10px 14px', fontSize: 12 }}>{error}</div>}
 
                 {/* File Drop/Picker Slots */}
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div className="grid-2">
                   <button
                     className="expressive-card"
                     style={{
@@ -548,7 +545,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 </button>
 
                 {/* Metadata */}
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div className="grid-2">
                   <input className="m3-input" placeholder="Song Title" value={title} onChange={(e) => setTitle(e.target.value)} />
                   <input className="m3-input" placeholder="Artist Name" value={artist} onChange={(e) => setArtist(e.target.value)} />
                   <input className="m3-input" placeholder="Album (optional)" value={album} onChange={(e) => setAlbum(e.target.value)} />
@@ -557,7 +554,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
                 {/* Phase Inversion DSP toggles */}
                 <div className="expressive-card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                     <span style={{ fontSize: 13, fontWeight: 700 }}>75 Hz High-Pass Cleanup (cuts kick-drum bleed)</span>
                     <button
                       className={`connected-btn ${highPass ? 'active' : ''}`}
@@ -567,7 +564,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       {highPass ? 'ON' : 'OFF'}
                     </button>
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                     <span style={{ fontSize: 13, fontWeight: 700 }}>Auto-extract Pitch Notes ({pitchEngine.toUpperCase()} AI — local, studio accuracy)</span>
                     <button
                       className={`connected-btn ${runYin ? 'active' : ''}`}

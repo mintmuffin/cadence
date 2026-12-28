@@ -57,8 +57,7 @@ jobs:
           $tag = "${{ github.ref_name }}"
           $files = Get-ChildItem -Path "release/velopack" -File | ForEach-Object { $_.FullName }
           gh release view $tag *> $null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag @files --clobber
-          } else {
-            gh release create $tag @files --generate-notes --title "Cadence $tag" --latest
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --generate-notes --title "Cadence $tag" --latest
           }
+          gh release upload $tag @files --clobber

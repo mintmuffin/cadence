@@ -421,10 +421,10 @@ export const AcapellaLabView: React.FC<AcapellaLabViewProps> = ({
 
       {/* Input & Engine Card */}
       <AssetDownloadBanner ids={['ytdlp', 'mdx']} />
-      <div className="expressive-card" style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <div className="expressive-card" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
         {sourceMode === 'youtube' ? (
           <>
-            <div style={{ display: 'flex', gap: 10 }}>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               <input
                 className="m3-input"
                 placeholder="Paste a YouTube URL or type a song name to search…"
@@ -447,7 +447,7 @@ export const AcapellaLabView: React.FC<AcapellaLabViewProps> = ({
             )}
 
             {ytCandidates.length > 0 && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 10 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 250px), 1fr))', gap: 10 }}>
                 {ytCandidates.map((c) => {
                   const active = pickedYt?.id === c.id;
                   return (
@@ -480,7 +480,7 @@ export const AcapellaLabView: React.FC<AcapellaLabViewProps> = ({
             )}
           </>
         ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 14 }}>
+          <div className="grid-2">
             <button
               className="expressive-card"
               disabled={busy}

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search,
@@ -18,13 +18,17 @@ import { PitchRibbon, LiveTrailPoint } from './PitchRibbon';
 import { CueTicker } from './CueTicker';
 import { MorphPlayButton, WavyProgressBar, ShapeBadge } from './ExpressiveShapes';
 import { findActiveLineIndex, formatTime, midiToNoteName } from '../utils/music';
+import { isAndroidApp } from '../platform/cadenceBridge';
 
 interface PracticeStageProps {
   song: SongRecord | null;
   isPlaying: boolean;
+  visible?: boolean;
+  themeKey?: string;
   currentTimeSec: number;
   durationSec: number;
   liveTrail: LiveTrailPoint[];
+  liveTrailRef?: React.MutableRefObject<LiveTrailPoint[]>;
   liveMidi: number;
   targetMidi: number | null;
   liveCentError: number | null;
@@ -67,9 +71,12 @@ interface PracticeStageProps {
 export const PracticeStage: React.FC<PracticeStageProps> = ({
   song,
   isPlaying,
+  visible = true,
+  themeKey = '',
   currentTimeSec,
   durationSec,
   liveTrail,
+  liveTrailRef,
   liveMidi,
   targetMidi,
   liveCentError,
@@ -115,8 +122,23 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
   const offsetMs = song?.lyrics?.offsetMs || 0;
   const lyricTimeMs = currentTimeSec * 1000 - offsetMs;
   const lines = song?.lyrics?.lines || [];
-  const hasRomaji = lines.some((l) => Boolean(l.romanization));
+  const hasRomaji = useMemo(() => lines.some((l) => Boolean(l.romanization)), [lines]);
+  const wordsMatchMap = useMemo(() => {
+    const map = new Map<string, boolean>();
+    for (const l of lines) {
+      map.set(
+        l.id,
+        Boolean(
+          l.words &&
+            l.words.length > 0 &&
+            l.words.map((w) => w.text).join('').replace(/\s+/g, '') === l.text.replace(/\s+/g, '')
+        )
+      );
+    }
+    return map;
+  }, [lines]);
   const activeIdx = findActiveLineIndex(lines, lyricTimeMs);
+  const mobile = isAndroidApp();
 
   // Smooth auto-scroll lyrics to active line
   useEffect(() => {
@@ -157,33 +179,33 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
           : 'var(--md-on-surface-variant)';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '18px 24px 18px', gap: 14, minHeight: 0 }}>
+    <div className="stage-root">
       {/* Top Stage Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
+      <div className="stage-header-row">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
           {cover ? (
             <img
               src={cover}
               alt={song.title}
               style={{
-                width: 56,
-                height: 56,
-                borderRadius: 18,
+                width: mobile ? 46 : 56,
+                height: mobile ? 46 : 56,
+                borderRadius: mobile ? 14 : 18,
                 objectFit: 'cover',
-                boxShadow: '0 8px 22px rgba(0,0,0,0.35)',
+                boxShadow: '0 6px 18px rgba(0,0,0,0.32)',
                 flexShrink: 0,
               }}
             />
           ) : (
-            <ShapeBadge shape="cookie6" size={56} fill="var(--md-primary-container)">
-              <Sparkles size={22} color="var(--md-on-primary-container)" />
+            <ShapeBadge shape="cookie6" size={mobile ? 46 : 56} fill="var(--md-primary-container)">
+              <Sparkles size={mobile ? 18 : 22} color="var(--md-on-primary-container)" />
             </ShapeBadge>
           )}
-          <div style={{ minWidth: 0 }}>
-            <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <h1 className="stage-title-text" style={{ margin: 0, fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {song.title}
             </h1>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--md-on-surface-variant)', marginTop: 2 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 12.5, color: 'var(--md-on-surface-variant)', marginTop: 2 }}>
               <span>{song.artist}</span>
               {song.guideSource === 'hybrid-mdx' && (
                 <span className="chip hit">Hybrid MDX</span>
@@ -216,18 +238,13 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
         </div>
 
         {/* Live Tuning Pill + Quick Actions */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <motion.div
-            animate={{ scale: pitchState === 'hit' ? 1.04 : 1 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 18 }}
-            className="glass-surface"
+        <div className="stage-actions-row">
+          <div
+            className="glass-surface stage-tuning-pill"
             style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 14,
-              padding: '8px 16px',
-              borderRadius: 99,
               borderColor: pitchState === 'hit' ? 'rgba(110,242,180,0.45)' : undefined,
+              transform: pitchState === 'hit' ? 'scale(1.03)' : 'scale(1)',
+              transition: 'transform 0.16s ease, border-color 0.16s ease',
             }}
           >
             <div style={{ textAlign: 'center', minWidth: 42 }}>
@@ -261,7 +278,7 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
                 </div>
               </>
             )}
-          </motion.div>
+          </div>
 
           <button className="btn-glass" onClick={onOpenLyrics}>
             <Search size={15} /> Lyrics
@@ -336,15 +353,20 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
         <div style={{ padding: '0 10px 4px' }}>
           <PitchRibbon
             currentTimeMs={currentTimeSec * 1000}
+            isPlaying={isPlaying}
+            micActive={micActive}
+            visible={visible}
+            themeKey={themeKey}
             noteBlocks={song.noteBlocks}
             referencePitch={song.referencePitch}
             liveTrail={liveTrail}
+            liveTrailRef={liveTrailRef}
             transposeSemitones={transpose}
             octaveFold={octaveFold}
             centsTolerance={centsTolerance}
             vocalRangeLowMidi={vocalRangeLow}
             vocalRangeHighMidi={vocalRangeHigh}
-            height={176}
+            height={mobile ? 132 : 176}
           />
         </div>
         {lines.length > 0 && (
@@ -410,24 +432,22 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
                   <div style={{ flex: 1 }}>
                     <div
                       style={{
-                        fontSize: isActive ? 32 : 24,
+                        fontSize: mobile ? 20 : 28,
                         fontWeight: isActive ? 800 : 700,
                         lineHeight: 1.24,
-                        letterSpacing: '-0.025em',
+                        letterSpacing: '-0.02em',
+                        transformOrigin: 'left center',
+                        transform: isActive ? (mobile ? 'scale(1.03)' : 'scale(1.12)') : 'scale(0.92)',
                         color: isActive
                           ? 'var(--md-on-surface)'
                           : isPast
                             ? 'rgba(230,224,236,0.34)'
                             : 'rgba(230,224,236,0.56)',
-                        transition: 'font-size 0.3s cubic-bezier(0.34,1.48,0.54,1), color 0.25s ease',
+                        transition: 'transform 0.22s ease, color 0.18s ease',
                       }}
                     >
                       {(() => {
-                        const wordsMatch =
-                          line.words &&
-                          line.words.length > 0 &&
-                          line.words.map((w) => w.text).join('').replace(/\s+/g, '') ===
-                            line.text.replace(/\s+/g, '');
+                        const wordsMatch = wordsMatchMap.get(line.id);
                         if (wordsMatch && line.words) {
                           return line.words.map((w, wi) => {
                             const wActive = isActive && lyricTimeMs >= w.startMs && lyricTimeMs <= w.endMs + 40;
@@ -441,7 +461,6 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
                                     : wDone
                                       ? 'var(--md-on-surface)'
                                       : undefined,
-                                  textShadow: wActive ? '0 0 22px var(--md-primary-glow)' : undefined,
                                   transition: 'color 0.08s linear',
                                 }}
                               >
@@ -456,7 +475,7 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
                     {showRomanization && line.romanization && (
                       <div
                         style={{
-                          fontSize: isActive ? 16 : 13,
+                          fontSize: mobile ? 12.5 : 15,
                           fontWeight: isActive ? 700 : 500,
                           letterSpacing: '0.01em',
                           marginTop: 4,
@@ -465,7 +484,7 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
                             : isPast
                               ? 'rgba(230,224,236,0.22)'
                               : 'rgba(230,224,236,0.40)',
-                          transition: 'font-size 0.28s cubic-bezier(0.34,1.48,0.54,1), color 0.25s ease',
+                          transition: 'color 0.18s ease',
                         }}
                       >
                         {isActive && line.romanizedWords && line.romanizedWords.length > 0
@@ -521,18 +540,7 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
       </div>
 
       {/* Android 17 Frosted Floating Bottom Control Toolbar */}
-      <div
-        className="glass-strong"
-        style={{
-          position: 'relative',
-          borderRadius: 32,
-          padding: '12px 18px 14px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 10,
-          flexShrink: 0,
-        }}
-      >
+      <div className="glass-strong stage-toolbar">
         {/* Wavy Progress Bar row */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <span className="tabular" style={{ fontSize: 12, fontWeight: 700, minWidth: 38, color: 'var(--md-on-surface-variant)' }}>
@@ -552,10 +560,10 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
         </div>
 
         {/* Controls Row */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+        <div className="stage-toolbar-row">
           {/* Left: Play + Solo / Mix Group */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-            <MorphPlayButton isPlaying={isPlaying} onClick={onTogglePlay} size={58} />
+          <div className="stage-toolbar-group">
+            <MorphPlayButton isPlaying={isPlaying} onClick={onTogglePlay} size={mobile ? 48 : 58} />
 
             <div className="connected-group">
               {(
@@ -586,20 +594,20 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
           </div>
 
           {/* Right: Transpose, Speed, Loop, Record */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div className="stage-toolbar-group">
             {/* Key Shift */}
             <div
               className="connected-group"
               style={{ alignItems: 'center', padding: '3px 6px', gap: 4 }}
               title="Shift song key without changing speed"
             >
-              <button className="btn-icon" style={{ width: 28, height: 28, border: 'none' }} onClick={() => onTranspose(-1)}>
+              <button className="btn-icon key-step-btn" style={{ width: 28, height: 28, border: 'none' }} onClick={() => onTranspose(-1)}>
                 <Minus size={13} />
               </button>
-              <span className="tabular" style={{ fontSize: 12, fontWeight: 800, minWidth: 50, textAlign: 'center' }}>
+              <span className="tabular" style={{ fontSize: 12, fontWeight: 800, minWidth: 46, textAlign: 'center' }}>
                 Key {transpose > 0 ? `+${transpose}` : transpose}
               </span>
-              <button className="btn-icon" style={{ width: 28, height: 28, border: 'none' }} onClick={() => onTranspose(1)}>
+              <button className="btn-icon key-step-btn" style={{ width: 28, height: 28, border: 'none' }} onClick={() => onTranspose(1)}>
                 <Plus size={13} />
               </button>
             </div>
@@ -646,20 +654,16 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 10, scale: 0.96 }}
               transition={{ type: 'spring', stiffness: 400, damping: 26 }}
-              className="glass-strong"
+              className="glass-strong mix-popover-grid"
               style={{
                 position: 'absolute',
                 bottom: 'calc(100% + 12px)',
-                left: 16,
-                width: 'min(640px, calc(100% - 32px))',
-                borderRadius: 26,
-                padding: '14px 18px',
-                display: 'grid',
-                gridTemplateColumns: 'repeat(3, 1fr)',
-                gap: 16,
+                left: 8,
+                width: 'min(640px, calc(100% - 16px))',
+                borderRadius: 24,
+                padding: '14px 16px',
                 zIndex: 60,
                 background: 'var(--md-surface-high)',
-                backdropFilter: 'blur(40px) saturate(1.6)',
               }}
             >
               <div>

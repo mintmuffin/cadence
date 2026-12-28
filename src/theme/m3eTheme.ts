@@ -104,16 +104,21 @@ export function buildM3EPalette(seedHex: string, dark: boolean): M3EPaletteVars 
   };
 }
 
+const seedColorCache = new Map<string, string>();
+
 /**
  * Extracts a vibrant seed hex color from an album art URL or data URL using Celebi quantization.
+ * Cached in-memory & downsampled to 32x32 so switching songs is instant.
  */
 export async function extractSeedColorFromImage(src: string, fallback = '#a88bff'): Promise<string> {
+  const cached = seedColorCache.get(src);
+  if (cached) return cached;
   return new Promise((resolve) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
       try {
-        const size = 64;
+        const size = 32;
         const canvas = document.createElement('canvas');
         canvas.width = size;
         canvas.height = size;
@@ -131,9 +136,11 @@ export async function extractSeedColorFromImage(src: string, fallback = '#a88bff
           pixels.push(((255 & 0xff) << 24) | ((r & 0xff) << 16) | ((g & 0xff) << 8) | (b & 0xff));
         }
         if (pixels.length === 0) return resolve(fallback);
-        const quantized = QuantizerCelebi.quantize(pixels, 64);
+        const quantized = QuantizerCelebi.quantize(pixels, 32);
         const ranked = Score.score(quantized);
-        resolve(hexFromArgb(ranked[0] ?? argbFromHex(fallback)));
+        const hex = hexFromArgb(ranked[0] ?? argbFromHex(fallback));
+        seedColorCache.set(src, hex);
+        resolve(hex);
       } catch {
         resolve(fallback);
       }

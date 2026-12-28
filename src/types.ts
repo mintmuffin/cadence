@@ -166,6 +166,7 @@ export interface MicSettings {
 
 export interface AppSettings {
   themeMode: 'dark' | 'light' | 'auto';
+  graphicsQuality?: 'high' | 'balanced' | 'performance';
   fallbackSeedColor: string;
   dynamicArtColor: boolean;
   outputDeviceId: string;

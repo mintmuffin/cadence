@@ -55,6 +55,7 @@
 
 *, *::before, *::after {
   box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
 }
 
 html, body, #root {
@@ -62,28 +63,42 @@ html, body, #root {
   padding: 0;
   width: 100%;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
   background: var(--md-surface-lowest);
   color: var(--md-on-surface);
   font-family: var(--font-display);
   -webkit-font-smoothing: antialiased;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  overscroll-behavior: none;
 }
 
-button, input, textarea, select {
+button, input, textarea, select, [role="slider"] {
   font-family: inherit;
   color: inherit;
+  outline: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible, select:focus-visible, [role="slider"]:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 2px;
 }
 
 input, textarea {
   user-select: text;
+  -webkit-user-select: text;
 }
 
 /* Android 17 Ambient Backdrop Layer */
 .app-shell {
   position: relative;
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -96,7 +111,6 @@ input, textarea {
   z-index: 0;
   pointer-events: none;
   overflow: hidden;
-  transition: opacity 0.6s ease;
 }
 
 .ambient-art {
@@ -104,48 +118,112 @@ input, textarea {
   inset: 0;
   background-size: cover;
   background-position: center;
-  filter: blur(72px) saturate(1.6) brightness(0.42);
-  transform: scale(1.12);
-  opacity: 0.72;
-  transition: background-image 0.8s ease, opacity 0.6s ease;
+  filter: blur(52px) saturate(1.45) brightness(0.4);
+  transform: scale(1.1) translateZ(0);
+  opacity: 0.68;
+  transition: opacity 0.4s ease;
 }
 
 [data-theme="light"] .ambient-art {
-  filter: blur(78px) saturate(1.4) brightness(1.12);
-  opacity: 0.36;
+  filter: blur(56px) saturate(1.3) brightness(1.08);
+  opacity: 0.34;
 }
 
+/* Zero-blur GPU-friendly radial gradient auras (replaces heavy blur(90px) passes!) */
 .ambient-aura {
   position: absolute;
   border-radius: 50%;
-  filter: blur(90px);
-  animation: auraDrift 18s ease-in-out infinite alternate;
+  will-change: transform;
+  transform: translateZ(0);
+  animation: auraDrift 22s ease-in-out infinite alternate;
 }
 
 .ambient-aura.one {
-  width: 58vw;
-  height: 58vw;
-  top: -18vw;
-  left: -12vw;
-  background: var(--md-bg-aura-1);
+  width: 68vw;
+  height: 68vw;
+  top: -24vw;
+  left: -18vw;
+  background: radial-gradient(circle, var(--md-bg-aura-1) 0%, transparent 68%);
 }
 
 .ambient-aura.two {
-  width: 48vw;
-  height: 48vw;
-  bottom: -14vw;
-  right: -8vw;
-  background: var(--md-bg-aura-2);
-  animation-delay: -6s;
+  width: 58vw;
+  height: 58vw;
+  bottom: -20vw;
+  right: -14vw;
+  background: radial-gradient(circle, var(--md-bg-aura-2) 0%, transparent 68%);
+  animation-delay: -7s;
 }
 
 .ambient-aura.three {
-  width: 40vw;
-  height: 40vw;
-  top: 32vh;
-  right: 22vw;
-  background: var(--md-bg-aura-3);
-  animation-delay: -11s;
+  width: 50vw;
+  height: 50vw;
+  top: 26vh;
+  right: 16vw;
+  background: radial-gradient(circle, var(--md-bg-aura-3) 0%, transparent 68%);
+  animation-delay: -13s;
+}
+
+/* Graphics quality tiers: Ultra (high) / Balanced (PC default) / Lite (Android default) */
+html[data-graphics="performance"] .ambient-art {
+  filter: saturate(1.25) brightness(0.24);
+  opacity: 0.5;
+  transform: scale(1.02);
+}
+
+html[data-graphics="performance"][data-theme="light"] .ambient-art {
+  filter: saturate(1.1) brightness(1.08);
+  opacity: 0.22;
+}
+
+html[data-graphics="performance"] .ambient-aura {
+  animation: none;
+  will-change: auto;
+}
+
+html[data-graphics="performance"] .glass-surface,
+html[data-graphics="performance"] .glass-strong,
+html[data-graphics="performance"] .expressive-card,
+html[data-graphics="performance"] .btn-glass,
+html[data-graphics="performance"] .connected-group,
+html[data-graphics="performance"] .modal-backdrop {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html[data-graphics="performance"] .glass-surface,
+html[data-graphics="performance"] .expressive-card {
+  background: rgba(27, 24, 34, 0.88);
+}
+
+html[data-graphics="performance"] .glass-strong {
+  background: rgba(34, 30, 44, 0.94);
+}
+
+html[data-graphics="performance"][data-theme="light"] .glass-surface,
+html[data-graphics="performance"][data-theme="light"] .expressive-card {
+  background: rgba(246, 242, 255, 0.9);
+}
+
+html[data-graphics="performance"][data-theme="light"] .glass-strong {
+  background: rgba(250, 247, 255, 0.96);
+}
+
+html[data-graphics="balanced"] .expressive-card,
+html[data-graphics="balanced"] .btn-glass,
+html[data-graphics="balanced"] .connected-group {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html[data-graphics="balanced"] .ambient-art {
+  filter: blur(42px) saturate(1.4) brightness(0.4);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ambient-aura {
+    animation: none;
+  }
 }
 
 @keyframes auraDrift {
@@ -230,25 +308,25 @@ input, textarea {
   min-height: 0;
 }
 
-/* Android 17 Frosted Surface Helpers */
+/* Android 17 Frosted Surface Helpers (single flat blur layer on shell, crisp fills inside) */
 .glass-surface {
   background: var(--md-glass-bg);
-  backdrop-filter: blur(28px) saturate(1.55);
-  -webkit-backdrop-filter: blur(28px) saturate(1.55);
+  backdrop-filter: blur(22px) saturate(1.4);
+  -webkit-backdrop-filter: blur(22px) saturate(1.4);
   border: 1px solid var(--md-glass-border);
   box-shadow:
-    0 12px 36px rgba(0, 0, 0, 0.24),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+    0 12px 32px rgba(0, 0, 0, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09);
 }
 
 .glass-strong {
   background: var(--md-glass-strong);
-  backdrop-filter: blur(36px) saturate(1.65);
-  -webkit-backdrop-filter: blur(36px) saturate(1.65);
+  backdrop-filter: blur(26px) saturate(1.45);
+  -webkit-backdrop-filter: blur(26px) saturate(1.45);
   border: 1px solid var(--md-glass-border);
   box-shadow:
-    0 18px 48px rgba(0, 0, 0, 0.34),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    0 16px 42px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
 /* Navigation Rail */
@@ -450,7 +528,6 @@ input, textarea {
 .btn-glass {
   border: 1px solid var(--md-glass-border);
   background: var(--md-glass-pill);
-  backdrop-filter: blur(20px);
   color: var(--md-on-surface);
   font-weight: 600;
   font-size: 13px;
@@ -461,12 +538,14 @@ input, textarea {
   justify-content: center;
   gap: 7px;
   cursor: pointer;
-  transition: transform 0.26s var(--spring-expressive), background 0.18s ease, border-color 0.18s ease;
+  transition: transform 0.22s var(--spring-expressive), background 0.16s ease, border-color 0.16s ease;
 }
 
-.btn-glass:hover {
-  background: var(--md-glass-highlight);
-  border-color: var(--md-primary);
+@media (hover: hover) and (pointer: fine) {
+  .btn-glass:hover {
+    background: var(--md-glass-highlight);
+    border-color: var(--md-primary);
+  }
 }
 
 .btn-glass.active {
@@ -512,7 +591,11 @@ input, textarea {
   border-radius: var(--radius-pill);
   background: var(--md-glass-pill);
   border: 1px solid var(--md-glass-border);
-  backdrop-filter: blur(20px);
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.connected-group::-webkit-scrollbar {
+  display: none;
 }
 
 .connected-btn {
@@ -524,7 +607,9 @@ input, textarea {
   padding: 7px 14px;
   border-radius: 12px;
   cursor: pointer;
-  transition: background 0.22s ease, color 0.22s ease, border-radius 0.3s var(--spring-expressive), transform 0.25s var(--spring-expressive);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.18s ease, color 0.18s ease, border-radius 0.24s var(--spring-expressive), transform 0.2s var(--spring-expressive);
 }
 
 .connected-btn:first-child {
@@ -592,15 +677,188 @@ input, textarea {
 .expressive-card {
   border-radius: var(--radius-lg);
   padding: 20px;
-  background: var(--md-glass-bg);
-  backdrop-filter: blur(26px) saturate(1.45);
+  background: rgba(34, 31, 42, 0.56);
   border: 1px solid var(--md-glass-border);
-  transition: transform 0.3s var(--spring-expressive), border-color 0.2s ease, background 0.25s ease;
+  transition: transform 0.24s var(--spring-expressive), border-color 0.18s ease, background 0.2s ease;
 }
 
-.expressive-card.interactive:hover {
-  transform: translateY(-3px);
+[data-theme="light"] .expressive-card {
+  background: rgba(255, 255, 255, 0.62);
+}
+
+html[data-graphics="high"] .expressive-card {
+  backdrop-filter: blur(18px) saturate(1.35);
+  -webkit-backdrop-filter: blur(18px) saturate(1.35);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .expressive-card.interactive:hover {
+    transform: translateY(-2px);
+    border-color: var(--md-primary-glow);
+  }
+}
+
+/* Responsive Semantic Layout Utilities */
+.grid-2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+}
+
+.grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.grid-2-auto {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 12px;
+}
+
+.warmup-grid {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 20px;
+}
+
+.warmup-card {
+  padding: 28px;
+}
+
+.warmup-match-row {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  flex-wrap: wrap;
+}
+
+.song-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr));
+  gap: 14px;
+}
+
+.guides-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 16px;
+}
+
+.provider-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 10px;
+}
+
+.mix-popover-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.stage-root {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 18px 24px 18px;
+  gap: 14px;
+  min-height: 0;
+  position: relative;
+}
+
+.stage-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.stage-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.stage-tuning-pill {
+  padding: 8px 16px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.stage-toolbar {
+  padding: 12px 18px 14px;
+  border-radius: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.stage-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.stage-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.updater-toast {
+  position: fixed;
+  right: 26px;
+  bottom: 24px;
+  z-index: 140;
+  padding: 10px 14px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   border-color: var(--md-primary-glow);
+}
+
+.storefront-field {
+  width: 90px;
+}
+
+.report-hero {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+
+.report-stats-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+/* Pure CSS animated wavy progress bar (zero React 60fps setState!) */
+@keyframes waveScroll {
+  from { transform: translateX(0); }
+  to { transform: translateX(-32px); }
+}
+
+.wavy-strip {
+  animation: waveScroll 0.85s linear infinite;
+  will-change: transform;
+}
+
+.wavy-strip.paused {
+  animation-play-state: paused;
 }
 
 /* Inputs */
@@ -663,8 +921,9 @@ input, textarea {
   position: fixed;
   inset: 0;
   z-index: 120;
-  background: rgba(8, 6, 14, 0.58);
-  backdrop-filter: blur(18px);
+  background: rgba(8, 6, 14, 0.62);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -673,7 +932,7 @@ input, textarea {
 
 .modal-sheet {
   width: min(860px, 95vw);
-  max-height: 88vh;
+  max-height: 88dvh;
   border-radius: var(--radius-xl);
   display: flex;
   flex-direction: column;
@@ -685,7 +944,8 @@ input, textarea {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
+  flex-wrap: wrap;
   border-bottom: 1px solid var(--md-glass-border);
 }
 

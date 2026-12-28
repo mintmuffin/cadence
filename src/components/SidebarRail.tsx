@@ -35,9 +35,9 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
   const [fabOpen, setFabOpen] = useState(false);
 
   return (
-    <nav className="nav-rail glass-surface" aria-label="Primary navigation">
+    <nav className={`nav-rail glass-surface${active === 'stage' ? ' on-stage' : ''}`} aria-label="Primary navigation">
       {/* Expressive FAB Menu */}
-      <div style={{ position: 'relative', marginBottom: 8 }}>
+      <div className="rail-fab-wrap" style={{ position: 'relative', marginBottom: 8 }}>
         <motion.button
           whileHover={{ scale: 1.07 }}
           whileTap={{ scale: 0.92 }}
@@ -62,7 +62,7 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
             cursor: 'pointer',
             overflow: 'hidden',
             boxShadow: '0 8px 24px var(--md-primary-glow)',
-            willChange: 'transform, border-radius',
+            willChange: 'transform',
             WebkitBackfaceVisibility: 'hidden',
             backfaceVisibility: 'hidden',
           }}
@@ -149,19 +149,6 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
             onClick={() => onChange(item.id)}
           >
             <div className="nav-pill" style={{ position: 'relative' }}>
-              {isActive && (
-                <motion.div
-                  layoutId="nav-active-pill"
-                  transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-                  style={{
-                    position: 'absolute',
-                    inset: 0,
-                    borderRadius: 999,
-                    background: 'var(--md-primary-container)',
-                    zIndex: 0,
-                  }}
-                />
-              )}
               <span style={{ position: 'relative', zIndex: 1, display: 'flex' }}>{item.icon}</span>
             </div>
             <span>{item.label}</span>
@@ -173,7 +160,7 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
 
       {/* Mic status quick button */}
       <button
-        className="btn-icon"
+        className="btn-icon rail-mic-btn"
         onClick={onOpenMicWizard}
         title={micActive ? 'Microphone live — click to tune/sync' : 'Configure & sync microphone'}
         style={{

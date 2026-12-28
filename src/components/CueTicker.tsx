@@ -1,5 +1,4 @@
 import React, { useMemo } from 'react';
-import { motion } from 'framer-motion';
 import { LyricLine } from '../types';
 
 interface CueTickerProps {
@@ -8,51 +7,71 @@ interface CueTickerProps {
   showRomanization: boolean;
 }
 
+function findLineIdx(lines: LyricLine[], tMs: number): number {
+  let lo = 0;
+  let hi = lines.length - 1;
+  let best = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const l = lines[mid];
+    if (tMs >= l.startMs - 90 && tMs <= l.endMs + 220) return mid;
+    if (tMs < l.startMs - 90) hi = mid - 1;
+    else {
+      best = mid;
+      lo = mid + 1;
+    }
+  }
+  return best >= 0 && tMs <= lines[best].endMs + 220 ? best : -1;
+}
+
 /**
  * Zero-gap Material 3 Expressive Conveyor Cue Bar directly below the Pitch Ribbon.
- * Never unmounts/waits between lines: the Next line glides smoothly upward into the Active slot
- * while the outgoing line floats away simultaneously — so the FIRST word of every line is
- * 100% readable with zero blank flash!
+ * Optimized: no Framer Motion layoutId FLIP thrashing, compositor-only scaleX lead-in,
+ * and responsive mobile wrapping so long lines never clip on portrait phones.
  */
 export const CueTicker: React.FC<CueTickerProps> = ({ lines, lyricTimeMs, showRomanization }) => {
-  const { currLine, prevLine, nextLine, inPause, leadInRatio } = useMemo(() => {
+  const { currLine, nextLine, upcomingAfterNext, inPause, leadInRatio } = useMemo(() => {
     if (lines.length === 0) {
-      return { currLine: null, prevLine: null, nextLine: null, inPause: false, leadInRatio: 0 };
+      return { currLine: null, nextLine: null, upcomingAfterNext: null, inPause: false, leadInRatio: 0 };
     }
-    // Slight -90ms lookahead pre-promotes the next line cleanly right before its first syllable!
-    const activeIdx = lines.findIndex(
-      (l) => lyricTimeMs >= l.startMs - 90 && lyricTimeMs <= l.endMs + 220
-    );
+    const activeIdx = findLineIdx(lines, lyricTimeMs);
     if (activeIdx >= 0) {
       const next = lines[activeIdx + 1] || null;
       const msUntilNext = next ? next.startMs - lyricTimeMs : 99999;
       const ratio = next && msUntilNext <= 1600 && msUntilNext >= 0 ? 1 - msUntilNext / 1600 : 0;
       return {
         currLine: lines[activeIdx],
-        prevLine: activeIdx > 0 ? lines[activeIdx - 1] : null,
         nextLine: next,
+        upcomingAfterNext: lines[activeIdx + 2] || null,
         inPause: false,
         leadInRatio: ratio,
       };
     }
-    const upcomingIdx = lines.findIndex((l) => l.startMs > lyricTimeMs);
-    if (upcomingIdx >= 0) {
-      const upcoming = lines[upcomingIdx];
+    // Binary search first line starting after lyricTimeMs
+    let lo = 0;
+    let hi = lines.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (lines[mid].startMs <= lyricTimeMs) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo < lines.length) {
+      const upcoming = lines[lo];
       const msUntil = upcoming.startMs - lyricTimeMs;
       const ratio = msUntil <= 2200 ? Math.max(0, Math.min(1, 1 - msUntil / 2200)) : 0;
       return {
         currLine: null,
-        prevLine: upcomingIdx > 0 ? lines[upcomingIdx - 1] : null,
         nextLine: upcoming,
+        upcomingAfterNext: lines[lo + 1] || null,
         inPause: true,
         leadInRatio: ratio,
       };
     }
-    return { currLine: null, prevLine: null, nextLine: null, inPause: false, leadInRatio: 0 };
+    return { currLine: null, nextLine: null, upcomingAfterNext: null, inPause: false, leadInRatio: 0 };
   }, [lines, lyricTimeMs]);
 
   const primaryLine = currLine || nextLine;
-  const upcomingLine = currLine ? nextLine : lines[lines.findIndex((l) => l.id === nextLine?.id) + 1] || null;
+  const upcomingLine = currLine ? nextLine : upcomingAfterNext;
 
   if (!primaryLine) return null;
 
@@ -72,7 +91,7 @@ export const CueTicker: React.FC<CueTickerProps> = ({ lines, lyricTimeMs, showRo
       return (
         <span
           style={{
-            fontSize: dimmed ? 12.5 : 16,
+            fontSize: dimmed ? 12.5 : 15.5,
             fontWeight: dimmed ? 600 : 700,
             color: dimmed ? 'rgba(230, 224, 236, 0.5)' : 'var(--md-on-surface)',
             letterSpacing: '-0.01em',
@@ -85,7 +104,7 @@ export const CueTicker: React.FC<CueTickerProps> = ({ lines, lyricTimeMs, showRo
 
     if (dimmed) {
       return (
-        <span style={{ fontSize: 12.5, fontWeight: 600, letterSpacing: '-0.005em' }}>
+        <span style={{ fontSize: 12, fontWeight: 600, letterSpacing: '-0.005em' }}>
           {words.map((w) => w.text).join('')}
         </span>
       );
@@ -108,9 +127,9 @@ export const CueTicker: React.FC<CueTickerProps> = ({ lines, lyricTimeMs, showRo
           display: 'inline-flex',
           alignItems: 'center',
           justifyContent: 'center',
-          flexWrap: 'nowrap',
-          gap: 3,
-          whiteSpace: 'nowrap',
+          flexWrap: 'wrap',
+          gap: '2px 3px',
+          maxWidth: '100%',
         }}
       >
         {words.map((w, i) => {
@@ -120,36 +139,22 @@ export const CueTicker: React.FC<CueTickerProps> = ({ lines, lyricTimeMs, showRo
             <span
               key={`${line.id}-w-${i}`}
               style={{
-                position: 'relative',
-                padding: '3px 7px',
+                padding: '2px 7px',
                 borderRadius: 999,
-                fontSize: 16,
+                fontSize: 15.5,
                 fontWeight: isAct ? 800 : 600,
                 letterSpacing: '-0.01em',
+                background: isAct ? 'var(--md-primary-container)' : 'transparent',
                 color: isAct
                   ? 'var(--md-on-primary-container)'
                   : isPast
                     ? 'rgba(230, 224, 236, 0.36)'
                     : 'rgba(230, 224, 236, 0.78)',
                 transform: isAct ? 'scale(1.04)' : 'scale(1)',
-                transition: 'color 0.14s ease, transform 0.24s cubic-bezier(0.2, 0, 0, 1)',
+                transition: 'background 0.14s ease, color 0.14s ease, transform 0.16s ease',
               }}
             >
-              {isAct && (
-                <motion.span
-                  layoutId="cue-word-pill"
-                  transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                  style={{
-                    position: 'absolute',
-                    inset: 0,
-                    borderRadius: 999,
-                    background: 'var(--md-primary-container)',
-                    boxShadow: '0 2px 14px var(--md-primary-glow)',
-                    zIndex: 0,
-                  }}
-                />
-              )}
-              <span style={{ position: 'relative', zIndex: 1 }}>{w.text.trimEnd()}</span>
+              {w.text.trimEnd()}
             </span>
           );
         })}
@@ -157,93 +162,87 @@ export const CueTicker: React.FC<CueTickerProps> = ({ lines, lyricTimeMs, showRo
     );
   };
 
-  // Continuous conveyor: render BOTH active & upcoming lines simultaneously with zero unmount gap!
-  const visibleItems: { line: LyricLine; role: 'active' | 'next' }[] = [
-    { line: primaryLine, role: 'active' },
-    ...(upcomingLine && upcomingLine.id !== primaryLine.id
-      ? [{ line: upcomingLine, role: 'next' as const }]
-      : []),
-  ];
-
-  // Keep unused prevLine reference happy while reserving clean vertical space
-  void prevLine;
-
   return (
     <div
+      className="cue-ticker-box"
       style={{
         borderTop: '1px solid var(--md-glass-border)',
         height: 76,
         position: 'relative',
         overflow: 'hidden',
-        maskImage: 'linear-gradient(to right, transparent 0%, black 4%, black 96%, transparent 100%)',
-        WebkitMaskImage: 'linear-gradient(to right, transparent 0%, black 4%, black 96%, transparent 100%)',
       }}
     >
-      {visibleItems.map(({ line, role }) => {
-        const isActiveSlot = role === 'active';
-        return (
-          <motion.div
-            key={line.id}
-            layout={false}
-            initial={{
-              opacity: isActiveSlot ? 0.55 : 0,
-              y: isActiveSlot ? 24 : 44,
-              scale: isActiveSlot ? 0.94 : 0.9,
-            }}
-            animate={{
-              opacity: isActiveSlot ? (inPause ? 0.85 : 1) : leadInRatio > 0.2 ? 0.86 : 0.44,
-              y: isActiveSlot ? 10 : 49,
-              scale: isActiveSlot ? 1 : 0.98,
-            }}
-            transition={{ type: 'spring', stiffness: 390, damping: 32, mass: 0.7 }}
+      <div
+        className="cue-ticker-row"
+        style={{
+          position: 'absolute',
+          left: 14,
+          right: 14,
+          top: 10,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          minHeight: 32,
+          opacity: inPause ? 0.88 : 1,
+          transition: 'opacity 0.18s ease',
+          pointerEvents: 'none',
+        }}
+      >
+        {inPause && (
+          <span
+            className="chip primary"
+            style={{ marginRight: 8, padding: '2px 8px', fontSize: 10, flexShrink: 0 }}
+          >
+            UP NEXT
+          </span>
+        )}
+        <div style={{ maxWidth: '100%', textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {renderWords(primaryLine, false)}
+        </div>
+      </div>
+
+      {upcomingLine && upcomingLine.id !== primaryLine.id && (
+        <div
+          className="cue-ticker-row"
+          style={{
+            position: 'absolute',
+            left: 14,
+            right: 14,
+            top: 48,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            minHeight: 18,
+            opacity: leadInRatio > 0.2 ? 0.86 : 0.44,
+            transition: 'opacity 0.18s ease',
+            pointerEvents: 'none',
+          }}
+        >
+          <span
             style={{
-              position: 'absolute',
-              left: 16,
-              right: 16,
-              top: 0,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              minHeight: isActiveSlot ? 34 : 18,
-              pointerEvents: 'none',
+              marginRight: 7,
+              fontSize: 9.5,
+              fontWeight: 800,
+              letterSpacing: '0.07em',
+              textTransform: 'uppercase',
+              opacity: 0.6,
+              flexShrink: 0,
             }}
           >
-            {isActiveSlot && inPause && (
-              <span
-                className="chip primary"
-                style={{ marginRight: 9, padding: '2px 8px', fontSize: 10, flexShrink: 0 }}
-              >
-                UP NEXT
-              </span>
-            )}
-            {!isActiveSlot && (
-              <span
-                style={{
-                  marginRight: 7,
-                  fontSize: 9.5,
-                  fontWeight: 800,
-                  letterSpacing: '0.07em',
-                  textTransform: 'uppercase',
-                  opacity: 0.6,
-                  flexShrink: 0,
-                }}
-              >
-                Next
-              </span>
-            )}
-            <div style={{ overflow: 'visible', whiteSpace: 'nowrap', maxWidth: '100%', padding: '0 14px' }}>
-              {renderWords(line, !isActiveSlot)}
-            </div>
-          </motion.div>
-        );
-      })}
+            Next
+          </span>
+          <div style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {renderWords(upcomingLine, true)}
+          </div>
+        </div>
+      )}
 
-      {/* Whisper-thin M3E entry lead-in progress line (fills softly before next line begins!) */}
+      {/* GPU compositor-only scaleX lead-in progress line */}
       <div
         style={{
           position: 'absolute',
-          left: 28,
-          right: 28,
+          left: 24,
+          right: 24,
           bottom: 0,
           height: 2,
           borderRadius: 99,
@@ -253,12 +252,12 @@ export const CueTicker: React.FC<CueTickerProps> = ({ lines, lyricTimeMs, showRo
         <div
           style={{
             height: '100%',
-            width: `${Math.round(leadInRatio * 100)}%`,
+            width: '100%',
             background: 'linear-gradient(90deg, transparent, var(--md-primary), var(--md-tertiary))',
             opacity: leadInRatio > 0 ? 0.85 : 0,
-            transition: 'width 0.06s linear, opacity 0.22s ease',
-            margin: '0 auto',
-            borderRadius: 99,
+            transform: `scaleX(${Math.max(0, Math.min(1, leadInRatio)).toFixed(3)})`,
+            transformOrigin: 'center',
+            transition: 'transform 0.08s linear, opacity 0.2s ease',
           }}
         />
       </div>

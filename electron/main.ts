@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'electron';
 import path from 'path';
 import fs from 'fs';
+import { Readable } from 'stream';
 import { LocalStore } from './store';
 import { extractAudioMetadata } from './metadata';
 import { searchAllLyricsProviders, searchMetadataArtwork } from './lyrics/providers';
@@ -71,13 +72,15 @@ function createWindow(): void {
     titleBarStyle: 'hidden',
     autoHideMenuBar: true,
     icon: resolveWindowIconPath(),
-    backgroundColor: '#0f0d16',
+    backgroundColor: '#0f0d13',
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      backgroundThrottling: false,
+      spellcheck: false,
     },
   });
   mainWindow.setMenuBarVisibility(false);
@@ -111,12 +114,17 @@ function registerProtocol(): void {
       const parsed = new URL(request.url);
       const encoded = parsed.searchParams.get('path') || '';
       const filePath = decodeURIComponent(encoded);
-      if (!filePath || !fs.existsSync(filePath)) {
+      if (!filePath) {
+        return new Response('File not found', { status: 404 });
+      }
+      let stat: fs.Stats;
+      try {
+        stat = await fs.promises.stat(filePath);
+      } catch {
         return new Response('File not found', { status: 404 });
       }
       const ext = path.extname(filePath).toLowerCase();
       const mime = MIME_MAP[ext] || 'application/octet-stream';
-      const stat = fs.statSync(filePath);
       const rangeHeader = request.headers.get('range');
 
       if (rangeHeader) {
@@ -124,12 +132,10 @@ function registerProtocol(): void {
         if (m) {
           const start = parseInt(m[1], 10);
           const end = m[2] ? Math.min(parseInt(m[2], 10), stat.size - 1) : stat.size - 1;
-          const len = end - start + 1;
-          const buf = Buffer.alloc(len);
-          const fd = fs.openSync(filePath, 'r');
-          fs.readSync(fd, buf, 0, len, start);
-          fs.closeSync(fd);
-          return new Response(buf, {
+          const len = Math.max(0, end - start + 1);
+          const nodeStream = fs.createReadStream(filePath, { start, end });
+          const webStream = Readable.toWeb(nodeStream) as ReadableStream;
+          return new Response(webStream, {
             status: 206,
             headers: {
               'Content-Type': mime,
@@ -141,12 +147,13 @@ function registerProtocol(): void {
         }
       }
 
-      const data = fs.readFileSync(filePath);
-      return new Response(data, {
+      const nodeStream = fs.createReadStream(filePath);
+      const webStream = Readable.toWeb(nodeStream) as ReadableStream;
+      return new Response(webStream, {
         status: 200,
         headers: {
           'Content-Type': mime,
-          'Content-Length': String(data.length),
+          'Content-Length': String(stat.size),
           'Accept-Ranges': 'bytes',
         },
       });

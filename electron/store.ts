@@ -12,6 +12,7 @@ export interface StoredData {
 export function getDefaultSettings() {
   return {
     themeMode: 'dark',
+    graphicsQuality: 'balanced',
     fallbackSeedColor: '#a88bff',
     dynamicArtColor: true,
     outputDeviceId: 'default',

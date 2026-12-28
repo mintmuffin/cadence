@@ -91,9 +91,8 @@ jobs:
             TAG="$REF_NAME"
           fi
           if [ -n "$TAG" ]; then
-            if gh release view "$TAG" >/dev/null 2>&1; then
-              gh release upload "$TAG" "$APK_FILE" --clobber
-            else
-              gh release create "$TAG" "$APK_FILE" --generate-notes --title "Cadence $TAG" --latest
+            if ! gh release view "$TAG" >/dev/null 2>&1; then
+              gh release create "$TAG" --generate-notes --title "Cadence $TAG" --latest || true
             fi
+            gh release upload "$TAG" "$APK_FILE" --clobber
           fi

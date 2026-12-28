@@ -252,7 +252,7 @@ export const AutoSearchModal: React.FC<AutoSearchModalProps> = ({
         transition={{ type: 'spring', stiffness: 360, damping: 26 }}
         className="modal-sheet glass-strong"
         onClick={(e) => e.stopPropagation()}
-        style={{ width: 'min(920px, 95vw)', maxHeight: '88vh' }}
+        style={{ width: 'min(920px, 95vw)', maxHeight: '88dvh' }}
       >
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -284,12 +284,11 @@ export const AutoSearchModal: React.FC<AutoSearchModalProps> = ({
 
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <AssetDownloadBanner ids={['ytdlp', 'mdx']} compact />
-          <div style={{ display: 'flex', gap: 10 }}>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             <input
               className="m3-input"
               placeholder="Type song name & artist (e.g. Avril Lavigne What The Hell)"
               value={query}
-              autoFocus
               disabled={building}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && !searching && !building && handleSearch()}
@@ -313,7 +312,7 @@ export const AutoSearchModal: React.FC<AutoSearchModalProps> = ({
           {result && !searching && (
             <>
               {/* Canonical Track Banner */}
-              <div className="expressive-card" style={{ display: 'flex', alignItems: 'center', gap: 14, padding: 14 }}>
+              <div className="expressive-card" style={{ display: 'flex', alignItems: 'center', gap: 14, padding: 14, flexWrap: 'wrap' }}>
                 {result.canonical.coverUrl ? (
                   <img
                     src={result.canonical.coverUrl}
@@ -340,7 +339,7 @@ export const AutoSearchModal: React.FC<AutoSearchModalProps> = ({
               </div>
 
               {/* YouTube Full & Instrumental Pickers */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 14 }}>
+              <div className="grid-2">
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 7, minWidth: 0 }}>
                   <div style={{ fontSize: 12, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6 }}>
                     <Music size={14} color="var(--md-primary)" /> Full Song (yt-dlp)

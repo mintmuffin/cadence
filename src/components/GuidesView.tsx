@@ -80,7 +80,7 @@ export const GuidesView: React.FC<{ onOpenMicWizard: () => void; onOpenLibrary: 
           Quick, practical walkthroughs on phase inversion, instant note guides, mic calibration, and practicing smarter.
         </p>
       </div>
-      <div style={{ display: 'flex', gap: 10 }}>
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
         <button className="btn-tonal" onClick={onOpenMicWizard}>
           <Mic2 size={16} /> Open Mic Wizard
         </button>
@@ -90,7 +90,7 @@ export const GuidesView: React.FC<{ onOpenMicWizard: () => void; onOpenLibrary: 
       </div>
     </div>
 
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 18 }}>
+    <div className="guides-grid">
       {CARDS.map((card, i) => (
         <motion.div
           key={card.title}

@@ -138,8 +138,16 @@ interface WavyProgressBarProps {
   loopEndSec?: number | null;
 }
 
+// Pre-computed seamless SVG wave tile (32px period, zero React setState per frame!)
+const WAVE_TILE_PATH = 'M 0 12 Q 8 5, 16 12 T 32 12';
+const STATIC_WAVE_PATHS = Array.from({ length: 40 }, (_, i) => {
+  const x = i * 32;
+  return `M ${x} 12 Q ${x + 8} 5, ${x + 16} 12 T ${x + 32} 12`;
+}).join(' ');
+
 /**
  * Signature Material 3 Expressive animated wavy progress & scrubbing bar.
+ * GPU compositor-only CSS translateX wave scroll (zero 60fps React re-renders!).
  */
 export const WavyProgressBar: React.FC<WavyProgressBarProps> = ({
   currentSec,
@@ -150,22 +158,9 @@ export const WavyProgressBar: React.FC<WavyProgressBarProps> = ({
   loopEndSec,
 }) => {
   const trackRef = useRef<HTMLDivElement>(null);
-  const [phase, setPhase] = useState(0);
   const [dragging, setDragging] = useState(false);
 
-  useEffect(() => {
-    if (!isPlaying) return;
-    let raf = 0;
-    let last = performance.now();
-    const tick = (now: number) => {
-      const dt = (now - last) / 1000;
-      last = now;
-      setPhase((p) => p + dt * 5.2);
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [isPlaying]);
+  void WAVE_TILE_PATH;
 
   const ratio = durationSec > 0 ? Math.max(0, Math.min(1, currentSec / durationSec)) : 0;
   const pct = ratio * 100;
@@ -177,19 +172,6 @@ export const WavyProgressBar: React.FC<WavyProgressBarProps> = ({
     const r = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
     onSeek(r * durationSec);
   };
-
-  // Build SVG sine wave path from 0 to pct in a 0..1000 viewBox
-  const waveWidth = Math.max(0, ratio * 1000);
-  const amp = isPlaying ? 5.2 : 0;
-  const segs = Math.max(2, Math.floor(waveWidth / 8));
-  let wavePath = `M 0 12`;
-  if (waveWidth > 4) {
-    for (let i = 1; i <= segs; i++) {
-      const x = (i / segs) * waveWidth;
-      const y = 12 + Math.sin(x * 0.095 - phase) * amp;
-      wavePath += ` L ${x.toFixed(1)} ${y.toFixed(2)}`;
-    }
-  }
 
   const loopL = loopStartSec != null && durationSec > 0 ? (loopStartSec / durationSec) * 100 : null;
   const loopR = loopEndSec != null && durationSec > 0 ? (loopEndSec / durationSec) * 100 : null;
@@ -211,14 +193,16 @@ export const WavyProgressBar: React.FC<WavyProgressBarProps> = ({
         if (dragging) seekFromClientX(e.clientX);
       }}
       onPointerUp={() => setDragging(false)}
+      onPointerCancel={() => setDragging(false)}
       style={{
         position: 'relative',
-        height: 28,
+        height: 36,
         display: 'flex',
         alignItems: 'center',
         cursor: 'pointer',
         touchAction: 'none',
         flex: 1,
+        outline: 'none',
       }}
     >
       {/* Optional A-B loop highlight region */}
@@ -249,42 +233,61 @@ export const WavyProgressBar: React.FC<WavyProgressBarProps> = ({
         }}
       />
 
-      {/* Active wavy SVG track */}
-      <svg
-        viewBox="0 0 1000 24"
-        preserveAspectRatio="none"
+      {/* Active wavy SVG track clipped to progress %, scrolling purely on GPU */}
+      <div
         style={{
           position: 'absolute',
-          inset: 0,
-          width: '100%',
+          left: 0,
+          width: `${pct}%`,
           height: 24,
-          overflow: 'visible',
+          overflow: 'hidden',
           pointerEvents: 'none',
         }}
       >
-        <path
-          d={wavePath}
-          fill="none"
-          stroke="var(--md-primary)"
-          strokeWidth="5"
-          strokeLinecap="round"
-          vectorEffect="non-scaling-stroke"
-        />
-      </svg>
+        {isPlaying ? (
+          <svg
+            className="wavy-strip"
+            width="1280"
+            height="24"
+            viewBox="0 0 1280 24"
+            style={{ display: 'block', height: 24 }}
+          >
+            <path
+              d={STATIC_WAVE_PATHS}
+              fill="none"
+              stroke="var(--md-primary)"
+              strokeWidth="4.5"
+              strokeLinecap="round"
+            />
+          </svg>
+        ) : (
+          <div
+            style={{
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              top: '50%',
+              transform: 'translateY(-50%)',
+              height: 5,
+              borderRadius: 99,
+              background: 'var(--md-primary)',
+            }}
+          />
+        )}
+      </div>
 
-      {/* Expressive vertical bar handle (Android 16/17 M3E thumb!) */}
-      <motion.div
-        animate={{ scaleY: dragging ? 1.25 : 1 }}
-        transition={{ type: 'spring', stiffness: 450, damping: 24 }}
+      {/* Expressive vertical bar handle */}
+      <div
         style={{
           position: 'absolute',
           left: `${pct}%`,
-          transform: 'translateX(-50%)',
+          transform: `translateX(-50%) scaleY(${dragging ? 1.25 : 1})`,
+          transition: 'transform 0.14s ease',
           width: 6,
           height: 20,
           borderRadius: 99,
           background: 'var(--md-primary)',
-          boxShadow: '0 0 14px var(--md-primary-glow)',
+          boxShadow: '0 0 10px var(--md-primary-glow)',
           pointerEvents: 'none',
         }}
       />

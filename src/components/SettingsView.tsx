@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { AppSettings, AssetProgressEvent, AssetStatusItem, LyricsProviderId, OptionalAssetId, UpdaterStatus } from '../types';
+import { isAndroidApp } from '../platform/cadenceBridge';
 import { formatBytes } from '../utils/music';
 import { audioEngine } from '../audio/audioEngine';
 
@@ -551,7 +552,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange }
             <Download size={18} color="var(--md-primary)" /> Optional Models &amp; Tools
           </strong>
           <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)', marginTop: 4 }}>
-            Cadence ships slim — download only the AI models and tools you need. They persist across app updates.
+            {isAndroidApp()
+              ? 'Optimized for phone: SwiftF0 (132 KB) + Phase Inversion + Center-Cancel DSP work offline out of the box.'
+              : 'Cadence ships slim — download only the AI models and tools you need. They persist across app updates.'}
           </div>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

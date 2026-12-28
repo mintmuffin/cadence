@@ -26,10 +26,13 @@ resources/models/Kim_Vocal_2.onnx
 # Keep tiny bundled SwiftF0 pitch model in git
 !resources/models/swift-f0.onnx
 
-# Env / Secrets / Logs
+# Env / Secrets / Logs / Signing keys
 .env
 .env.*
 !.env.example
+*.p12
+*.jks
+*.keystore
 *.log
 npm-debug.log*
 

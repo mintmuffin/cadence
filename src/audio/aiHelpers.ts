@@ -1,4 +1,6 @@
 import { encodeWavFromChannels } from './phaseInvert';
+import { runCenterCancelExtraction } from './centerCancel';
+import { isAndroidApp } from '../platform/cadenceBridge';
 
 /**
  * Resamples any AudioBuffer cleanly to stereo 44.1 kHz (native UVR Kim_Vocal_2.onnx sample rate).
@@ -34,6 +36,17 @@ export async function runMdxCleanVocals(
   inputBuf: AudioBuffer,
   onProgress?: (pct: number, stage: string) => void
 ): Promise<{ wavBuffer: ArrayBuffer; audioBuffer: AudioBuffer; instWavBuffer?: ArrayBuffer }> {
+  // On Android phones, swap heavy Kim_Vocal_2.onnx (~64 MB, slow/hot on mobile CPU)
+  // for instant Mid/Side Center-Cancel DSP (<0.5s, zero battery/OOM risk).
+  if (isAndroidApp()) {
+    const mobile = runCenterCancelExtraction(inputBuf, onProgress);
+    return {
+      wavBuffer: mobile.vocalWavBuffer,
+      audioBuffer: mobile.vocalBuffer,
+      instWavBuffer: mobile.instWavBuffer,
+    };
+  }
+
   const { left, right } = await resampleTo441kStereo(inputBuf);
   const off = window.cadence.audioAI.onMdxProgress(({ pct, stage }) => onProgress?.(pct, stage));
   try {

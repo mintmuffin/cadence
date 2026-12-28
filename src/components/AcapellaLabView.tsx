@@ -21,6 +21,7 @@ import { extractMelodyFromAcapella } from '../audio/yin';
 import { formatTime, uid } from '../utils/music';
 import { M3ELoadingIndicator, MorphPlayButton, WavyProgressBar } from './ExpressiveShapes';
 import { AssetDownloadBanner } from './AssetDownloadBanner';
+import { isAndroidApp } from '../platform/cadenceBridge';
 
 interface AcapellaLabViewProps {
   outputDeviceId: string;
@@ -516,7 +517,7 @@ export const AcapellaLabView: React.FC<AcapellaLabViewProps> = ({
                 Instrumental (Optional — enables Phase / Hybrid)
               </div>
               <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)', marginTop: 6, wordBreak: 'break-all' }}>
-                {localInstPath ? localInstPath.split(/[\\/]/).pop() : 'Leave empty to run Kim_Vocal_2 AI separation'}
+                {localInstPath ? localInstPath.split(/[\\/]/).pop() : isAndroidApp() ? 'Leave empty to use Fast Center-Cancel DSP' : 'Leave empty to run Kim_Vocal_2 AI separation'}
               </div>
             </button>
           </div>
@@ -532,9 +533,9 @@ export const AcapellaLabView: React.FC<AcapellaLabViewProps> = ({
               <button
                 className={`connected-btn ${engineMode === 'ai' ? 'active' : ''}`}
                 onClick={() => setEngineMode('ai')}
-                title="Kim_Vocal_2.onnx — works on any single song/video, outputs vocals + instrumental"
+                title={isAndroidApp() ? 'Fast Mid/Side Center-Cancel DSP — instant & battery-safe on phone' : 'Kim_Vocal_2.onnx — works on any single song/video, outputs vocals + instrumental'}
               >
-                AI Vocals (Kim_Vocal_2)
+                {isAndroidApp() ? 'Fast Center-Cancel' : 'AI Vocals (Kim_Vocal_2)'}
               </button>
               <button
                 className={`connected-btn ${engineMode === 'phase' ? 'active' : ''}`}

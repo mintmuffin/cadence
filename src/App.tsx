@@ -580,6 +580,21 @@ export const App: React.FC = () => {
 
   const backdropArt = activeSong?.coverDataUrl || activeSong?.coverUrl;
 
+  // Android hardware back button: close open modals first, then return to stage tab
+  useEffect(() => {
+    const onBack = (evt: Event) => {
+      if (showAutoSearch) { setShowAutoSearch(false); evt.preventDefault(); return; }
+      if (lyricsModalSong) { setLyricsModalSong(null); evt.preventDefault(); return; }
+      if (syncLabSong) { setSyncLabSong(null); evt.preventDefault(); return; }
+      if (showMicWizard) { setShowMicWizard(false); evt.preventDefault(); return; }
+      if (reportSession) { setReportSession(null); evt.preventDefault(); return; }
+      if (showAddModal) { setShowAddModal(false); evt.preventDefault(); return; }
+      if (tab !== 'stage') { setTab('stage'); evt.preventDefault(); }
+    };
+    window.addEventListener('cadence:android-back', onBack);
+    return () => window.removeEventListener('cadence:android-back', onBack);
+  }, [showAutoSearch, lyricsModalSong, syncLabSong, showMicWizard, reportSession, showAddModal, tab]);
+
   if (!settings) return null;
 
   return (

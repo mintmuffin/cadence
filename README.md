@@ -34,6 +34,16 @@
 2. Run it — Cadence installs **per-user to `%LOCALAPPDATA%\Cadence`** with **no admin UAC prompt**, creates Desktop & Start Menu shortcuts, and automatically checks GitHub Releases for delta updates.
 3. Because v0.1.0 is currently unsigned, Windows SmartScreen may show *"Windows protected your PC"* on first launch — click **More info → Run anyway**.
 
+## Install on Android (Phone APK — `arm64-v8a`)
+
+1. Download **`Cadence-android-v0.1.0.apk`** from the **[Latest Release](https://github.com/mintmuffin/cadence/releases/latest)** and install it on your phone (allow "Install unknown apps" when prompted).
+2. Uses **mobile-optimized engines** so it runs cool and fast without burning battery:
+   - **SwiftF0 (132 KB)** native ONNX Runtime Android pitch extraction (always ready offline).
+   - **Smart Phase Inversion (`Full − Inst`)** + instant **Mid/Side Center-Cancel DSP** instead of heavy desktop `Kim_Vocal_2.onnx`.
+   - **NewPipeExtractor** primary YouTube search/download with automatic **`youtubedl-android` (`yt-dlp`)** fallback (updatable in Settings).
+   - All **7 lyrics platforms** + offline Japanese kana romaji + built-in GitHub Releases APK updater.
+   - Tip: Use **wired headphones** and run **Beep Sync** in the Mic Wizard for tight scoring latency (Bluetooth mics add ~200 ms+).
+
 ---
 
 ## Features

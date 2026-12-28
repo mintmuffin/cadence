@@ -216,7 +216,7 @@ public class YouTubeService {
 
     public static String updateYtDlp(Context ctx) throws Exception {
         CadenceApp.ensureYoutubeDL(ctx);
-        YoutubeDL.UpdateStatus status = YoutubeDL.getInstance().updateYoutubeDL(ctx, YoutubeDL.UpdateChannel.STABLE);
+        YoutubeDL.UpdateStatus status = YoutubeDL.getInstance().updateYoutubeDL(ctx, YoutubeDL.UpdateChannel._STABLE);
         return status != null ? status.name() : "DONE";
     }
 }

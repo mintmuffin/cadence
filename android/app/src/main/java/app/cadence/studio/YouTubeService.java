@@ -296,12 +296,16 @@ public class YouTubeService {
                 req.addOption("-o", template);
 
                 try {
-                    YoutubeDLResponse ytRes = YoutubeDL.getInstance().execute(req, (pct, eta, line) -> {
-                        if (progress != null && pct >= 0) {
-                            progress.onProgress(Math.min(99, Math.round(pct)), "Downloading (yt-dlp fallback)… " + Math.round(pct) + "%");
-                        }
-                        return kotlin.Unit.INSTANCE;
-                    });
+                    YoutubeDLResponse ytRes = YoutubeDL.getInstance().execute(
+                            req,
+                            "cadence_" + safeName(songId) + "_" + safeRole + "_" + attempt,
+                            (pct, eta, line) -> {
+                                if (progress != null && pct >= 0) {
+                                    progress.onProgress(Math.min(99, Math.round(pct)), "Downloading (yt-dlp fallback)… " + Math.round(pct) + "%");
+                                }
+                                return kotlin.Unit.INSTANCE;
+                            }
+                    );
                     File found = findCompletedRoleFile(songDir, safeRole);
                     if (found != null) {
                         if (progress != null) progress.onProgress(100, "Downloaded");

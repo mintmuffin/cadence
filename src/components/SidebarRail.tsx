@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Mic2, Library, AudioWaveform, Sparkles, BookOpen, Settings, Plus, Music, FileText, FileAudio, Wand2 } from 'lucide-react';
+import { cadenceHaptic, isAndroidApp } from '../platform/cadenceBridge';
 
 export type NavTab = 'stage' | 'library' | 'acapella' | 'warmup' | 'guides' | 'settings';
 
@@ -14,12 +15,20 @@ interface SidebarRailProps {
   micActive: boolean;
 }
 
-const ITEMS: { id: NavTab; label: string; icon: React.ReactNode }[] = [
+const DESKTOP_ITEMS: { id: NavTab; label: string; icon: React.ReactNode }[] = [
   { id: 'stage', label: 'Stage', icon: <Mic2 size={20} /> },
   { id: 'library', label: 'Library', icon: <Library size={20} /> },
   { id: 'acapella', label: 'Acapella', icon: <AudioWaveform size={20} /> },
   { id: 'warmup', label: 'Warmup', icon: <Sparkles size={20} /> },
   { id: 'guides', label: 'Guides', icon: <BookOpen size={20} /> },
+  { id: 'settings', label: 'Settings', icon: <Settings size={20} /> },
+];
+
+const MOBILE_ITEMS: { id: NavTab; label: string; icon: React.ReactNode }[] = [
+  { id: 'stage', label: 'Stage', icon: <Mic2 size={20} /> },
+  { id: 'library', label: 'Library', icon: <Library size={20} /> },
+  { id: 'acapella', label: 'Lab', icon: <AudioWaveform size={20} /> },
+  { id: 'warmup', label: 'Warmup', icon: <Sparkles size={20} /> },
   { id: 'settings', label: 'Settings', icon: <Settings size={20} /> },
 ];
 
@@ -33,9 +42,21 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
   micActive,
 }) => {
   const [fabOpen, setFabOpen] = useState(false);
+  const mobile = isAndroidApp();
+  const items = mobile ? MOBILE_ITEMS : DESKTOP_ITEMS;
+
+  useEffect(() => {
+    setFabOpen(false);
+  }, [active]);
 
   return (
     <nav className={`nav-rail glass-surface${active === 'stage' ? ' on-stage' : ''}`} aria-label="Primary navigation">
+      {fabOpen && !mobile && (
+        <div
+          style={{ position: 'fixed', inset: 0, zIndex: 70 }}
+          onClick={() => setFabOpen(false)}
+        />
+      )}
       {/* Expressive FAB Menu */}
       <div className="rail-fab-wrap" style={{ position: 'relative', marginBottom: 8 }}>
         <motion.button
@@ -140,13 +161,16 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
         </AnimatePresence>
       </div>
 
-      {ITEMS.map((item) => {
-        const isActive = active === item.id;
+      {items.map((item) => {
+        const isActive = active === item.id || (mobile && item.id === 'settings' && active === 'guides');
         return (
           <button
             key={item.id}
             className={`nav-item ${isActive ? 'active' : ''}`}
-            onClick={() => onChange(item.id)}
+            onClick={() => {
+              cadenceHaptic('light');
+              onChange(item.id);
+            }}
           >
             <div className="nav-pill" style={{ position: 'relative' }}>
               <span style={{ position: 'relative', zIndex: 1, display: 'flex' }}>{item.icon}</span>

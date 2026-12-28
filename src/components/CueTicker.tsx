@@ -231,7 +231,7 @@ export const CueTicker: React.FC<CueTickerProps> = ({ lines, lyricTimeMs, showRo
           >
             Next
           </span>
-          <div style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <div className="cue-ticker-upcoming" style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', textAlign: 'center' }}>
             {renderWords(upcomingLine, true)}
           </div>
         </div>

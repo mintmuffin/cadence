@@ -18,6 +18,7 @@ import { M3ELoadingIndicator } from './ExpressiveShapes';
 import { exportLrc, formatTime, parseLocalLyricFile } from '../utils/music';
 import { parseKaraokeMidi, parseUltraStarTxt, ImportedKaraokeData } from '../audio/karaokeImport';
 import { audioEngine } from '../audio/audioEngine';
+import { cadenceHaptic, cadenceSaveTextExport, isAndroidApp } from '../platform/cadenceBridge';
 
 interface LyricsModalProps {
   song: SongRecord;
@@ -27,7 +28,9 @@ interface LyricsModalProps {
 }
 
 export const LyricsModal: React.FC<LyricsModalProps> = ({ song, onApply, onApplyKaraokeData, onClose }) => {
+  const mobile = isAndroidApp();
   const [tab, setTab] = useState<'search' | 'sync' | 'karaoke'>('search');
+  const [exportNotice, setExportNotice] = useState('');
   const [kSearching, setKSearcing] = useState(false);
   const [kHits, setKHits] = useState<OnlineKaraokeHit[]>([]);
   const [kUsdbReady, setKUsdbReady] = useState(false);
@@ -83,17 +86,46 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ song, onApply, onApply
     onClose();
   };
 
-  const handleDownloadLrc = () => {
+  const handleDownloadLrc = async () => {
     const targetDoc = selected?.doc || song.lyrics;
     if (!targetDoc) return;
     const text = exportLrc({ ...targetDoc, offsetMs });
+    const fileName = `${song.artist} - ${song.title}.lrc`;
+    if (mobile) {
+      try {
+        const saved = await cadenceSaveTextExport(text, fileName);
+        if (saved) setExportNotice(`Saved to ${saved}`);
+      } catch (e: any) {
+        setExportNotice(e?.message || 'Could not export .lrc');
+      }
+      return;
+    }
     const blob = new Blob([text], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${song.artist} - ${song.title}.lrc`;
+    a.download = fileName;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const stampNextLine = () => {
+    cadenceHaptic('light');
+    const nowMs = Math.round(audioEngine.getCurrentTimeSec() * 1000);
+    setSyncLines((prev) => {
+      const next = [...prev];
+      if (syncIdx < next.length) {
+        next[syncIdx] = { ...next[syncIdx], startMs: nowMs };
+        if (syncIdx > 0) {
+          next[syncIdx - 1] = {
+            ...next[syncIdx - 1],
+            endMs: Math.max(next[syncIdx - 1].startMs + 400, nowMs),
+          };
+        }
+      }
+      return next;
+    });
+    setSyncIdx((i) => Math.min(syncLines.length, i + 1));
   };
 
   // Tap-to-sync keyboard listener
@@ -235,27 +267,27 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ song, onApply, onApply
         style={{ width: 'min(940px, 95vw)', height: '84dvh' }}
       >
         <div className="modal-header">
-          <div>
-            <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>Lyrics Search & Sync Studio</h2>
-            <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
-              Searching LyricsPlus, Apple Music, lrc.red, Zarz-LRC, BetterLyrics, NetEase & LRCLIB
-            </p>
+          <div className="modal-header-top" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', width: '100%', gap: 10 }}>
+            <div style={{ minWidth: 0 }}>
+              <h2 style={{ margin: 0, fontSize: mobile ? 18 : 20, fontWeight: 800 }}>Lyrics &amp; Sync Studio</h2>
+              <p style={{ margin: '2px 0 0', fontSize: 11.5, color: 'var(--md-on-surface-variant)' }}>
+                {mobile ? '7 lyrics platforms · UltraStar / MIDI · Tap-to-Sync' : 'Searching LyricsPlus, Apple Music, lrc.red, Zarz-LRC, BetterLyrics, NetEase & LRCLIB'}
+              </p>
+            </div>
+            <button className="btn-icon" style={{ flexShrink: 0 }} onClick={onClose}>
+              <X size={18} />
+            </button>
           </div>
 
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-            <div className="connected-group">
-              <button className={`connected-btn ${tab === 'search' ? 'active' : ''}`} onClick={() => setTab('search')}>
-                Lyrics (7)
-              </button>
-              <button className={`connected-btn ${tab === 'karaoke' ? 'active' : ''}`} onClick={() => setTab('karaoke')}>
-                Karaoke Files
-              </button>
-              <button className={`connected-btn ${tab === 'sync' ? 'active' : ''}`} onClick={() => setTab('sync')}>
-                Sync &amp; Offset
-              </button>
-            </div>
-            <button className="btn-icon" onClick={onClose}>
-              <X size={18} />
+          <div className="connected-group" style={{ width: mobile ? '100%' : 'auto', justifyContent: mobile ? 'space-between' : undefined }}>
+            <button className={`connected-btn ${tab === 'search' ? 'active' : ''}`} style={{ flex: mobile ? 1 : undefined }} onClick={() => setTab('search')}>
+              {mobile ? 'Lyrics' : 'Lyrics (7)'}
+            </button>
+            <button className={`connected-btn ${tab === 'karaoke' ? 'active' : ''}`} style={{ flex: mobile ? 1 : undefined }} onClick={() => setTab('karaoke')}>
+              {mobile ? 'Karaoke' : 'Karaoke Files'}
+            </button>
+            <button className={`connected-btn ${tab === 'sync' ? 'active' : ''}`} style={{ flex: mobile ? 1 : undefined }} onClick={() => setTab('sync')}>
+              {mobile ? 'Sync' : 'Sync & Offset'}
             </button>
           </div>
         </div>
@@ -376,6 +408,7 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ song, onApply, onApply
                         </button>
                       )}
                     </div>
+                    {exportNotice && <div className="chip hit" style={{ marginBottom: 8, fontSize: 11 }}>{exportNotice}</div>}
                     <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, paddingRight: 4 }}>
                       {selected ? (
                         selected.doc.lines.slice(0, 60).map((l) => (
@@ -503,8 +536,9 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ song, onApply, onApply
                         display: 'flex',
                         justifyContent: 'space-between',
                         alignItems: 'center',
-                        gap: 12,
-                        padding: '12px 16px',
+                        flexWrap: 'wrap',
+                        gap: 10,
+                        padding: '12px 14px',
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
@@ -547,9 +581,10 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ song, onApply, onApply
                 <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
                   Negative makes lyrics appear earlier; positive delays them (great when an intro differs by a beat).
                 </p>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                   <input
                     className="m3-slider"
+                    style={{ flex: 1, minWidth: 140 }}
                     type="range"
                     min={-4000}
                     max={4000}
@@ -560,6 +595,7 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ song, onApply, onApply
                   {song.lyrics && (
                     <button
                       className="btn-primary"
+                      style={{ flexShrink: 0 }}
                       onClick={() => {
                         onApply({ ...song.lyrics!, offsetMs }, autoAlignNotes);
                         onClose();
@@ -624,6 +660,30 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ song, onApply, onApply
                         <span style={{ fontWeight: idx === syncIdx ? 800 : 500 }}>{l.text}</span>
                       </div>
                     ))}
+                  </div>
+                )}
+
+                {syncActive && syncLines.length > 0 && (
+                  <div style={{ display: 'flex', gap: 8, paddingTop: 6 }}>
+                    <button
+                      className="btn-glass"
+                      style={{ flexShrink: 0 }}
+                      onClick={() => {
+                        const t = Math.max(0, audioEngine.getCurrentTimeSec() - 2);
+                        audioEngine.seek(t);
+                        setSyncIdx((i) => Math.max(0, i - 1));
+                      }}
+                    >
+                      Undo / −2s
+                    </button>
+                    <button
+                      className="btn-primary"
+                      style={{ flex: 1, minHeight: 50, fontSize: 15 }}
+                      disabled={syncIdx >= syncLines.length}
+                      onClick={stampNextLine}
+                    >
+                      {syncIdx >= syncLines.length ? 'All Lines Synced!' : `TAP NEXT LINE (${syncIdx + 1}/${syncLines.length})`}
+                    </button>
                   </div>
                 )}
               </div>

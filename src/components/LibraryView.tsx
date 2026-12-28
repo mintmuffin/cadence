@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Plus,
@@ -12,6 +13,7 @@ import {
   CheckCircle2,
   X,
   Upload,
+  Wand2,
 } from 'lucide-react';
 import { SongRecord } from '../types';
 import { audioEngine } from '../audio/audioEngine';
@@ -21,6 +23,7 @@ import { runMdxCleanVocals } from '../audio/aiHelpers';
 import { parseKaraokeMidi, parseUltraStarTxt } from '../audio/karaokeImport';
 import { formatTime, uid } from '../utils/music';
 import { M3ELoadingIndicator, ShapeBadge } from './ExpressiveShapes';
+import { isAndroidApp } from '../platform/cadenceBridge';
 
 interface LibraryViewProps {
   songs: SongRecord[];
@@ -33,6 +36,8 @@ interface LibraryViewProps {
   showAddModal: boolean;
   onCloseAddModal: () => void;
   onOpenAddModal: () => void;
+  onOpenAutoSearch?: () => void;
+  initialAudioPath?: string | null;
   pitchEngine: 'fcpe' | 'swiftf0';
 }
 
@@ -47,8 +52,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   showAddModal,
   onCloseAddModal,
   onOpenAddModal,
+  onOpenAutoSearch,
+  initialAudioPath,
   pitchEngine,
 }) => {
+  const mobile = isAndroidApp();
+  const [filterText, setFilterText] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState<SongRecord | null>(null);
+
   // Add song wizard state
   const [title, setTitle] = useState('');
   const [artist, setArtist] = useState('');
@@ -61,18 +72,24 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [acapellaPath, setAcapellaPath] = useState<string | null>(null);
   const [highPass, setHighPass] = useState(true);
   const [runYin, setRunYin] = useState(true);
-  const [manualNudgeMs, setManualNudgeMs] = useState(0);
   const [busy, setBusy] = useState(false);
   const [progressMsg, setProgressMsg] = useState('');
   const [progressPct, setProgressPct] = useState(0);
   const [error, setError] = useState('');
 
-  // Re-phase existing song lab modal
-  const [labSong, setLabSong] = useState<SongRecord | null>(null);
-  const [labNudgeMs, setLabNudgeMs] = useState(0);
-  const [labHighPass, setLabHighPass] = useState(true);
-  const [labBusy, setLabBusy] = useState(false);
-  const [labMsg, setLabMsg] = useState('');
+  // Prefill full song path when shared from Android ACTION_SEND
+  useEffect(() => {
+    if (!initialAudioPath) return;
+    setFullPath(initialAudioPath);
+    window.cadence.files.extractMetadata(initialAudioPath).then((meta) => {
+      setTitle(meta.title || '');
+      setArtist(meta.artist || '');
+      if (meta.album) setAlbum(meta.album);
+      if (meta.isrc) setIsrc(meta.isrc);
+      if (meta.durationSec) setDurationSec(meta.durationSec);
+      if (meta.coverDataUrl) setCoverDataUrl(meta.coverDataUrl);
+    }).catch(() => {});
+  }, [initialAudioPath]);
 
   const resetForm = () => {
     setTitle('');
@@ -84,7 +101,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     setFullPath(null);
     setInstPath(null);
     setAcapellaPath(null);
-    setManualNudgeMs(0);
     setError('');
     setProgressMsg('');
     setProgressPct(0);
@@ -173,7 +189,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         dur = Math.round(Math.max(fBuf.duration, iBuf.duration));
 
         const res = await runSmartPhaseInversion(fBuf, iBuf, {
-          manualOffsetMs: manualNudgeMs,
+          manualOffsetMs: 0,
           highPassHz: highPass ? 75 : 0,
           useSpectralMatch: true,
           mode: 'full-minus-inst',
@@ -188,8 +204,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         phaseMeta = res.meta;
         guideBuf = res.audioBuffer;
       } else if (storedFull && !storedInst && !storedGuide) {
-        // Standalone single-song AI separation via Kim_Vocal_2.onnx!
-        setProgressMsg('Separating vocals + instrumental (Kim_Vocal_2 AI)…');
+        // On Android, fast Center-Cancel DSP; on Desktop, Kim_Vocal_2.onnx!
+        setProgressMsg(mobile ? 'Extracting vocal guide (Fast Center-Cancel DSP)…' : 'Separating vocals + instrumental (Kim_Vocal_2 AI)…');
         setProgressPct(20);
         const fUrl = await window.cadence.files.getMediaUrl(storedFull);
         const fBuf = await audioEngine.decodeFromMediaUrl(fUrl);
@@ -212,11 +228,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       let noteSource: SongRecord['noteSource'] = 'none';
 
       if (guideBuf && runYin) {
-        setProgressMsg(`Extracting singing pitch (${pitchEngine.toUpperCase()} AI + SNR gate)…`);
+        setProgressMsg(mobile ? 'Extracting singing pitch (SwiftF0 AI)…' : `Extracting singing pitch (${pitchEngine.toUpperCase()} AI + SNR gate)…`);
         const extracted = await extractMelodyFromAcapella(
           guideBuf,
           (p) => setProgressPct(75 + Math.round(p * 0.22)),
-          { engine: pitchEngine, instBuffer: alignedInstBuf, instOffsetMs: phaseMeta?.offsetMs ?? 0 }
+          { engine: mobile ? 'swiftf0' : pitchEngine, instBuffer: alignedInstBuf, instOffsetMs: phaseMeta?.offsetMs ?? 0 }
         );
         referencePitch = extracted.pitch;
         noteBlocks = extracted.notes;
@@ -301,67 +317,49 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     }
   };
 
-  const handleRerunPhaseLab = async () => {
-    if (!labSong || !labSong.fullAudioPath || !labSong.instAudioPath) return;
-    setLabBusy(true);
-    setLabMsg('Re-running alignment & phase inversion…');
-    try {
-      const [fUrl, iUrl] = await Promise.all([
-        window.cadence.files.getMediaUrl(labSong.fullAudioPath),
-        window.cadence.files.getMediaUrl(labSong.instAudioPath),
-      ]);
-      const [fBuf, iBuf] = await Promise.all([
-        audioEngine.decodeFromMediaUrl(fUrl),
-        audioEngine.decodeFromMediaUrl(iUrl),
-      ]);
-      const res = await runSmartPhaseInversion(fBuf, iBuf, {
-        manualOffsetMs: labNudgeMs,
-        highPassHz: labHighPass ? 75 : 0,
-        mode: 'full-minus-inst',
-        onProgress: (m) => setLabMsg(m),
-      });
-      const guidePath = await window.cadence.files.saveWavBuffer(labSong.id, 'guide_phase_inverted.wav', res.wavBuffer);
-      setLabMsg('Updating melody pitch curve (YIN)…');
-      const extracted = await extractMelodyFromAcapella(res.audioBuffer);
-
-      const updated: SongRecord = {
-        ...labSong,
-        guideAudioPath: guidePath,
-        guideSource: 'phase-inversion',
-        phaseMeta: res.meta,
-        referencePitch: extracted.pitch,
-        noteBlocks: labSong.noteSource === 'ultrastar' || labSong.noteSource === 'midi' ? labSong.noteBlocks : extracted.notes,
-        noteSource: labSong.noteSource === 'ultrastar' || labSong.noteSource === 'midi' ? labSong.noteSource : extracted.engine,
-        updatedAt: Date.now(),
-      };
-      await onSaveSong(updated);
-      onSelectSong(updated);
-      setLabSong(updated);
-      setLabMsg(`Updated! Null Quality: ${res.meta.nullQuality}% (offset ${res.meta.offsetMs} ms)`);
-    } catch (e: any) {
-      setLabMsg(`Error: ${e?.message || e}`);
-    } finally {
-      setLabBusy(false);
-    }
-  };
+  const visibleSongs = filterText.trim()
+    ? songs.filter((s) => `${s.title} ${s.artist}`.toLowerCase().includes(filterText.trim().toLowerCase()))
+    : songs;
 
   return (
-    <div className="scroll-area" style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 14 }}>
+    <div className="scroll-area" style={{ display: 'flex', flexDirection: 'column', gap: mobile ? 14 : 24 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 12 }}>
         <div>
           <h1 style={{ margin: 0, fontSize: 34, fontWeight: 800, letterSpacing: '-0.03em' }}>Your Song Library</h1>
-          <p style={{ margin: '6px 0 0', fontSize: 15, color: 'var(--md-on-surface-variant)' }}>
-            Pair songs with instrumentals for automatic phase-inverted guides, or drop in UltraStar / MIDI notes.
-          </p>
+          {!mobile && (
+            <p style={{ margin: '6px 0 0', fontSize: 15, color: 'var(--md-on-surface-variant)' }}>
+              Pair songs with instrumentals for automatic phase-inverted guides, or drop in UltraStar / MIDI notes.
+            </p>
+          )}
         </div>
-        <button className="btn-primary" onClick={onOpenAddModal}>
-          <Plus size={18} /> Add Song + Instrumental
-        </button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', width: mobile ? '100%' : 'auto' }}>
+          {onOpenAutoSearch && (
+            <button className="btn-primary" style={{ flex: mobile ? 1 : undefined }} onClick={onOpenAutoSearch}>
+              <Wand2 size={17} /> Auto Search
+            </button>
+          )}
+          <button
+            className={onOpenAutoSearch ? 'btn-tonal' : 'btn-primary'}
+            style={{ flex: mobile ? 1 : undefined }}
+            onClick={onOpenAddModal}
+          >
+            <Plus size={18} /> {mobile ? 'Add Audio' : 'Add Song + Instrumental'}
+          </button>
+        </div>
       </div>
+
+      {songs.length > 2 && (
+        <input
+          className="m3-input"
+          placeholder="Filter library by title or artist…"
+          value={filterText}
+          onChange={(e) => setFilterText(e.target.value)}
+        />
+      )}
 
       {/* Song Grid */}
       <div className="song-grid">
-        {songs.map((song) => {
+        {visibleSongs.map((song) => {
           const isCurrent = song.id === activeSongId;
           const cover = song.coverDataUrl || song.coverUrl;
           return (
@@ -401,7 +399,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       <span className="chip hit"><Sparkles size={11} /> Hybrid MDX</span>
                     )}
                     {song.guideSource === 'ai-mdx' && (
-                      <span className="chip hit"><Sparkles size={11} /> MDX AI</span>
+                      <span className="chip hit"><Sparkles size={11} /> {mobile ? 'Center-Cancel' : 'MDX AI'}</span>
                     )}
                     {song.guideSource === 'phase-inversion' && song.phaseMeta && (
                       <span className={`chip ${song.phaseMeta.nullQuality >= 60 ? 'hit' : 'close'}`}>
@@ -454,7 +452,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </button>
                 )}
                 {!song.isDemo && (
-                  <button className="btn-glass" style={{ padding: '9px 11px', fontSize: 12, color: 'var(--pitch-miss)' }} onClick={() => onDeleteSong(song.id)} title="Delete song">
+                  <button className="btn-glass" style={{ padding: '9px 11px', fontSize: 12, color: 'var(--pitch-miss)' }} onClick={() => setConfirmDelete(song)} title="Delete song">
                     <Trash2 size={14} />
                   </button>
                 )}
@@ -464,215 +462,195 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         })}
       </div>
 
-      {/* Add Song + Instrumental Modal */}
-      <AnimatePresence>
-        {showAddModal && (
-          <div className="modal-backdrop" onClick={() => !busy && onCloseAddModal()}>
-            <motion.div
-              initial={{ opacity: 0, scale: 0.94, y: 18 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              transition={{ type: 'spring', stiffness: 360, damping: 26 }}
-              className="modal-sheet glass-strong"
-              onClick={(e) => e.stopPropagation()}
-              style={{ width: 'min(680px, 94vw)' }}
-            >
-              <div className="modal-header">
-                <div>
-                  <h2 style={{ margin: 0, fontSize: 21, fontWeight: 800 }}>Add Song & Extract Vocal Guide</h2>
-                  <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
-                    Pair Full + Instrumental for instant Smart Phase Inversion (`Full − α·Inst`)
-                  </p>
-                </div>
-                <button className="btn-icon" disabled={busy} onClick={onCloseAddModal}>
-                  <X size={18} />
-                </button>
-              </div>
-
-              <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                {error && <div className="chip miss" style={{ padding: '10px 14px', fontSize: 12 }}>{error}</div>}
-
-                {/* File Drop/Picker Slots */}
-                <div className="grid-2">
-                  <button
-                    className="expressive-card"
-                    style={{
-                      textAlign: 'left',
-                      cursor: 'pointer',
-                      padding: 16,
-                      borderColor: fullPath ? 'var(--pitch-hit)' : 'var(--md-glass-border)',
-                    }}
-                    onClick={() => pickFile('full')}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 800, fontSize: 13 }}>
-                      {fullPath ? <CheckCircle2 size={16} color="var(--pitch-hit)" /> : <Upload size={16} color="var(--md-primary)" />}
-                      Full Song (with vocals)
+      {/* Add Song + Instrumental Modal — portaled to document.body so bottom nav can NEVER overlap it! */}
+      {createPortal(
+        <AnimatePresence>
+          {showAddModal && (
+            <div className="modal-backdrop" onClick={() => !busy && onCloseAddModal()}>
+              <motion.div
+                initial={{ opacity: 0, scale: 0.94, y: 18 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.95 }}
+                transition={{ type: 'spring', stiffness: 360, damping: 26 }}
+                className="modal-sheet glass-strong"
+                onClick={(e) => e.stopPropagation()}
+                style={{ width: 'min(680px, 94vw)' }}
+              >
+                <div className="modal-header">
+                  <div className="modal-header-top" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', width: '100%', gap: 10 }}>
+                    <div style={{ minWidth: 0 }}>
+                      <h2 style={{ margin: 0, fontSize: mobile ? 18 : 21, fontWeight: 800 }}>Add Song &amp; Vocal Guide</h2>
+                      <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+                        Pair Full + Instrumental for instant Smart Phase Inversion
+                      </p>
                     </div>
-                    <div style={{ fontSize: 11, color: 'var(--md-on-surface-variant)', marginTop: 6, wordBreak: 'break-all' }}>
-                      {fullPath ? fullPath.split(/[\\/]/).pop() : 'Click to pick MP3, WAV, FLAC, M4A, OGG'}
-                    </div>
-                  </button>
-
-                  <button
-                    className="expressive-card"
-                    style={{
-                      textAlign: 'left',
-                      cursor: 'pointer',
-                      padding: 16,
-                      borderColor: instPath ? 'var(--pitch-hit)' : 'var(--md-glass-border)',
-                    }}
-                    onClick={() => pickFile('inst')}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 800, fontSize: 13 }}>
-                      {instPath ? <CheckCircle2 size={16} color="var(--pitch-hit)" /> : <Waves size={16} color="var(--md-tertiary)" />}
-                      Instrumental Track
-                    </div>
-                    <div style={{ fontSize: 11, color: 'var(--md-on-surface-variant)', marginTop: 6, wordBreak: 'break-all' }}>
-                      {instPath ? instPath.split(/[\\/]/).pop() : 'Optional — enables automatic phase inversion'}
-                    </div>
-                  </button>
-                </div>
-
-                <button
-                  className="btn-glass"
-                  style={{ justifyContent: 'flex-start', padding: '10px 14px' }}
-                  onClick={() => pickFile('acapella')}
-                >
-                  <Sparkles size={15} color="var(--md-primary)" />
-                  {acapellaPath
-                    ? `Using Acapella: ${acapellaPath.split(/[\\/]/).pop()}`
-                    : 'Or provide a ready Acapella / Vocal Stem directly (optional)'}
-                </button>
-
-                {/* Metadata */}
-                <div className="grid-2">
-                  <input className="m3-input" placeholder="Song Title" value={title} onChange={(e) => setTitle(e.target.value)} />
-                  <input className="m3-input" placeholder="Artist Name" value={artist} onChange={(e) => setArtist(e.target.value)} />
-                  <input className="m3-input" placeholder="Album (optional)" value={album} onChange={(e) => setAlbum(e.target.value)} />
-                  <input className="m3-input" placeholder="ISRC (optional, helps lrc.red)" value={isrc} onChange={(e) => setIsrc(e.target.value)} />
-                </div>
-
-                {/* Phase Inversion DSP toggles */}
-                <div className="expressive-card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: 13, fontWeight: 700 }}>75 Hz High-Pass Cleanup (cuts kick-drum bleed)</span>
-                    <button
-                      className={`connected-btn ${highPass ? 'active' : ''}`}
-                      style={{ borderRadius: 99, padding: '4px 12px' }}
-                      onClick={() => setHighPass((v) => !v)}
-                    >
-                      {highPass ? 'ON' : 'OFF'}
-                    </button>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: 13, fontWeight: 700 }}>Auto-extract Pitch Notes ({pitchEngine.toUpperCase()} AI — local, studio accuracy)</span>
-                    <button
-                      className={`connected-btn ${runYin ? 'active' : ''}`}
-                      style={{ borderRadius: 99, padding: '4px 12px' }}
-                      onClick={() => setRunYin((v) => !v)}
-                    >
-                      {runYin ? 'ON' : 'OFF'}
+                    <button className="btn-icon" style={{ flexShrink: 0 }} disabled={busy} onClick={onCloseAddModal}>
+                      <X size={18} />
                     </button>
                   </div>
                 </div>
 
-                {busy && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '10px 14px', borderRadius: 18, background: 'var(--md-primary-soft)' }}>
-                    <M3ELoadingIndicator size={34} />
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: 13, fontWeight: 700 }}>{progressMsg}</div>
-                      <div style={{ height: 6, marginTop: 6, borderRadius: 99, background: 'rgba(255,255,255,0.14)', overflow: 'hidden' }}>
-                        <div style={{ width: `${progressPct}%`, height: '100%', background: 'var(--md-primary)', transition: 'width 0.2s ease' }} />
+                <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  {error && <div className="chip miss" style={{ padding: '10px 14px', fontSize: 12, borderRadius: 14, whiteSpace: 'pre-wrap' }}>{error}</div>}
+
+                  {/* File Picker Slots */}
+                  <div className="grid-2">
+                    <button
+                      className="expressive-card"
+                      style={{
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                        padding: 14,
+                        borderColor: fullPath ? 'var(--pitch-hit)' : 'var(--md-glass-border)',
+                      }}
+                      onClick={() => pickFile('full')}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 800, fontSize: 13 }}>
+                        {fullPath ? <CheckCircle2 size={16} color="var(--pitch-hit)" /> : <Upload size={16} color="var(--md-primary)" />}
+                        Full Song (with vocals)
                       </div>
-                    </div>
-                  </div>
-                )}
-
-                <button className="btn-primary" style={{ width: '100%' }} disabled={busy} onClick={handleCreateSong}>
-                  {busy ? 'Processing…' : 'Save to Library & Generate Guide'}
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* Phase Inversion Fine-Tune Lab Modal */}
-      <AnimatePresence>
-        {labSong && (
-          <div className="modal-backdrop" onClick={() => !labBusy && setLabSong(null)}>
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              transition={{ type: 'spring', stiffness: 360, damping: 26 }}
-              className="modal-sheet glass-strong"
-              onClick={(e) => e.stopPropagation()}
-              style={{ width: 'min(540px, 94vw)' }}
-            >
-              <div className="modal-header">
-                <div>
-                  <h2 style={{ margin: 0, fontSize: 19, fontWeight: 800 }}>Phase Inversion Lab</h2>
-                  <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--md-on-surface-variant)' }}>{labSong.title}</p>
-                </div>
-                <button className="btn-icon" onClick={() => setLabSong(null)}>
-                  <X size={18} />
-                </button>
-              </div>
-
-              <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                {labSong.phaseMeta && (
-                  <div className="expressive-card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div>
-                      <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>Null Quality</div>
-                      <div className="tabular" style={{ fontSize: 28, fontWeight: 900, color: labSong.phaseMeta.nullQuality >= 60 ? 'var(--pitch-hit)' : 'var(--pitch-close)' }}>
-                        {labSong.phaseMeta.nullQuality}%
+                      <div style={{ fontSize: 11, color: 'var(--md-on-surface-variant)', marginTop: 6, wordBreak: 'break-all' }}>
+                        {fullPath ? fullPath.split(/[\\/]/).pop() : `${mobile ? 'Tap' : 'Click'} to pick MP3, WAV, FLAC, M4A, OGG`}
                       </div>
-                    </div>
-                    <div style={{ textAlign: 'right', fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
-                      <div className="tabular">Detected offset: {labSong.phaseMeta.offsetMs} ms</div>
-                      <div className="tabular">Gain L/R: {labSong.phaseMeta.gainLeft} / {labSong.phaseMeta.gainRight}</div>
-                    </div>
-                  </div>
-                )}
+                    </button>
 
-                <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 6 }}>
-                    <span>Fine-Nudge Offset (on top of auto-align)</span>
-                    <span className="chip primary tabular">{labNudgeMs > 0 ? `+${labNudgeMs}` : labNudgeMs} ms</span>
+                    <button
+                      className="expressive-card"
+                      style={{
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                        padding: 14,
+                        borderColor: instPath ? 'var(--pitch-hit)' : 'var(--md-glass-border)',
+                      }}
+                      onClick={() => pickFile('inst')}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 800, fontSize: 13 }}>
+                        {instPath ? <CheckCircle2 size={16} color="var(--pitch-hit)" /> : <Waves size={16} color="var(--md-tertiary)" />}
+                        Instrumental Track
+                      </div>
+                      <div style={{ fontSize: 11, color: 'var(--md-on-surface-variant)', marginTop: 6, wordBreak: 'break-all' }}>
+                        {instPath ? instPath.split(/[\\/]/).pop() : 'Optional — enables automatic phase inversion'}
+                      </div>
+                    </button>
                   </div>
-                  <input
-                    className="m3-slider"
-                    type="range"
-                    min={-40}
-                    max={40}
-                    step={0.5}
-                    value={labNudgeMs}
-                    onChange={(e) => setLabNudgeMs(parseFloat(e.target.value))}
-                  />
-                </div>
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: 13, fontWeight: 700 }}>75 Hz High-Pass Filter</span>
                   <button
-                    className={`connected-btn ${labHighPass ? 'active' : ''}`}
-                    style={{ borderRadius: 99, padding: '5px 14px' }}
-                    onClick={() => setLabHighPass((v) => !v)}
+                    className="btn-glass"
+                    style={{ justifyContent: 'flex-start', padding: '10px 14px' }}
+                    onClick={() => pickFile('acapella')}
                   >
-                    {labHighPass ? 'ON' : 'OFF'}
+                    <Sparkles size={15} color="var(--md-primary)" />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {acapellaPath
+                        ? `Using Acapella: ${acapellaPath.split(/[\\/]/).pop()}`
+                        : 'Or pick a ready Acapella / Vocal Stem (optional)'}
+                    </span>
+                  </button>
+
+                  {/* Metadata */}
+                  <div className="grid-2">
+                    <input className="m3-input" placeholder="Song Title" value={title} onChange={(e) => setTitle(e.target.value)} />
+                    <input className="m3-input" placeholder="Artist Name" value={artist} onChange={(e) => setArtist(e.target.value)} />
+                    <input className="m3-input" placeholder="Album (optional)" value={album} onChange={(e) => setAlbum(e.target.value)} />
+                    <input className="m3-input" placeholder="ISRC (optional, helps lrc.red)" value={isrc} onChange={(e) => setIsrc(e.target.value)} />
+                  </div>
+
+                  {/* Phase Inversion DSP toggles */}
+                  <div className="expressive-card" style={{ padding: 13, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                      <span style={{ fontSize: 12.5, fontWeight: 700 }}>75 Hz High-Pass (cuts kick-drum bleed)</span>
+                      <button
+                        className={`connected-btn ${highPass ? 'active' : ''}`}
+                        style={{ borderRadius: 99, padding: '5px 13px', flexShrink: 0 }}
+                        onClick={() => setHighPass((v) => !v)}
+                      >
+                        {highPass ? 'ON' : 'OFF'}
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                      <span style={{ fontSize: 12.5, fontWeight: 700 }}>
+                        Auto-extract Pitch Notes ({mobile ? 'SwiftF0 AI' : `${pitchEngine.toUpperCase()} AI`})
+                      </span>
+                      <button
+                        className={`connected-btn ${runYin ? 'active' : ''}`}
+                        style={{ borderRadius: 99, padding: '5px 13px', flexShrink: 0 }}
+                        onClick={() => setRunYin((v) => !v)}
+                      >
+                        {runYin ? 'ON' : 'OFF'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Sticky non-scrolling footer so Save button is ALWAYS clickable above the safe area */}
+                <div className="modal-footer">
+                  {busy && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 12px', borderRadius: 16, background: 'var(--md-primary-soft)' }}>
+                      <M3ELoadingIndicator size={28} />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{progressMsg}</div>
+                        <div style={{ height: 5, marginTop: 5, borderRadius: 99, background: 'rgba(255,255,255,0.14)', overflow: 'hidden' }}>
+                          <div style={{ width: `${progressPct}%`, height: '100%', background: 'var(--md-primary)', transition: 'width 0.2s ease' }} />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  <button className="btn-primary" style={{ width: '100%' }} disabled={busy} onClick={handleCreateSong}>
+                    {busy ? 'Processing…' : 'Save to Library & Generate Guide'}
                   </button>
                 </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>,
+        document.body
+      )}
 
-                {labMsg && <div className="chip primary" style={{ padding: '8px 12px' }}>{labMsg}</div>}
-
-                <button className="btn-primary" disabled={labBusy} onClick={handleRerunPhaseLab}>
-                  {labBusy ? 'Re-inverting…' : 'Re-render Acapella Guide'}
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+      {/* Confirm Delete Modal — portaled to document.body */}
+      {createPortal(
+        <AnimatePresence>
+          {confirmDelete && (
+            <div className="modal-backdrop" onClick={() => setConfirmDelete(null)}>
+              <motion.div
+                initial={{ opacity: 0, scale: 0.94 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.95 }}
+                transition={{ type: 'spring', stiffness: 380, damping: 28 }}
+                className="modal-sheet glass-strong"
+                onClick={(e) => e.stopPropagation()}
+                style={{ width: 'min(420px, 94vw)' }}
+              >
+                <div className="modal-header">
+                  <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800 }}>Delete Song?</h2>
+                  <button className="btn-icon" onClick={() => setConfirmDelete(null)}>
+                    <X size={17} />
+                  </button>
+                </div>
+                <div className="modal-body" style={{ fontSize: 13.5, color: 'var(--md-on-surface-variant)' }}>
+                  Remove <strong>{confirmDelete.title}</strong> and its audio files and recordings from this device?
+                </div>
+                <div className="modal-footer" style={{ flexDirection: 'row', gap: 10 }}>
+                  <button className="btn-glass" style={{ flex: 1 }} onClick={() => setConfirmDelete(null)}>
+                    Cancel
+                  </button>
+                  <button
+                    className="btn-primary"
+                    style={{ flex: 1, background: '#e54865', color: '#fff', boxShadow: 'none' }}
+                    onClick={() => {
+                      const id = confirmDelete.id;
+                      setConfirmDelete(null);
+                      onDeleteSong(id);
+                    }}
+                  >
+                    Delete
+                  </button>
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>,
+        document.body
+      )}
     </div>
   );
 };

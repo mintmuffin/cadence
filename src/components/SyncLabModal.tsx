@@ -7,6 +7,7 @@ import { autoAlignBuffers, runSmartPhaseInversion } from '../audio/phaseInvert';
 import { extractMelodyFromAcapella } from '../audio/yin';
 import { runMdxCleanVocals } from '../audio/aiHelpers';
 import { M3ELoadingIndicator } from './ExpressiveShapes';
+import { isAndroidApp } from '../platform/cadenceBridge';
 
 interface SyncLabModalProps {
   song: SongRecord;
@@ -32,6 +33,7 @@ export const SyncLabModal: React.FC<SyncLabModalProps> = ({
   onSaved,
   onClose,
 }) => {
+  const mobile = isAndroidApp();
   const initialOffset = song.instOffsetMs ?? song.phaseMeta?.offsetMs ?? 0;
   const [offsetMs, setOffsetMs] = useState<number>(initialOffset);
   const [previewMode, setPreviewMode] = useState<'sum' | 'null' | 'off'>('null');
@@ -161,7 +163,7 @@ export const SyncLabModal: React.FC<SyncLabModalProps> = ({
         onProgress: (msg) => setStatus(`Step 1/3: ${msg}`),
       });
 
-      setStatus('Step 2/3: Running local Kim_Vocal_2 MDX-Net mask on residual…');
+      setStatus(mobile ? 'Step 2/3: Running Fast Center-Cancel cleanup on residual…' : 'Step 2/3: Running local Kim_Vocal_2 MDX-Net mask on residual…');
       const cleaned = await runMdxCleanVocals(inv.audioBuffer, (pct, stage) => {
         setStatus(`Step 2/3: ${stage} (${pct}%)`);
       });
@@ -176,9 +178,9 @@ export const SyncLabModal: React.FC<SyncLabModalProps> = ({
       let noteBlocks = song.noteBlocks;
       let noteSource = song.noteSource;
       if (song.noteSource !== 'ultrastar' && song.noteSource !== 'midi') {
-        setStatus(`Step 3/3: Extracting pitch on hybrid acapella (${pitchEngine.toUpperCase()} AI)…`);
+        setStatus(mobile ? 'Step 3/3: Extracting pitch (SwiftF0 AI)…' : `Step 3/3: Extracting pitch on hybrid acapella (${pitchEngine.toUpperCase()} AI)…`);
         const extracted = await extractMelodyFromAcapella(cleaned.audioBuffer, undefined, {
-          engine: pitchEngine,
+          engine: mobile ? 'swiftf0' : pitchEngine,
           instBuffer: inst,
           instOffsetMs: offsetMs,
         });
@@ -201,7 +203,7 @@ export const SyncLabModal: React.FC<SyncLabModalProps> = ({
       audioEngine.setSyncPreview('off');
       await onSaved(updated);
       setConfidence(inv.meta.nullQuality);
-      setStatus(`Hybrid MDX-Net acapella saved! Pitch refreshed with ${noteSource?.toUpperCase()}.`);
+      setStatus(mobile ? 'Hybrid guide saved! Pitch refreshed with SwiftF0.' : `Hybrid MDX-Net acapella saved! Pitch refreshed with ${noteSource?.toUpperCase()}.`);
     } catch (e: any) {
       setStatus(`Hybrid clean failed: ${e?.message || e}`);
     } finally {
@@ -418,9 +420,9 @@ export const SyncLabModal: React.FC<SyncLabModalProps> = ({
               className="btn-primary"
               disabled={busy}
               onClick={handleHybridMdxClean}
-              title="Runs Kim_Vocal_2.onnx on top of your H(f) phase-inverted vocal to erase the last 3–10% limiter/guitar bleed!"
+              title={mobile ? 'Runs Fast Center-Cancel on top of your H(f) residual to reduce center-panned bleed' : 'Runs Kim_Vocal_2.onnx on top of your H(f) phase-inverted vocal to erase the last 3–10% limiter/guitar bleed!'}
             >
-              {busy ? 'Cleaning…' : 'Deep Clean (Hybrid AI)'}
+              {busy ? 'Cleaning…' : (mobile ? 'Deep Clean (Center-Cancel)' : 'Deep Clean (Hybrid AI)')}
             </button>
           </div>
         </div>

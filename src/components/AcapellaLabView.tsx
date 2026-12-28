@@ -21,7 +21,7 @@ import { extractMelodyFromAcapella } from '../audio/yin';
 import { formatTime, uid } from '../utils/music';
 import { M3ELoadingIndicator, MorphPlayButton, WavyProgressBar } from './ExpressiveShapes';
 import { AssetDownloadBanner } from './AssetDownloadBanner';
-import { isAndroidApp } from '../platform/cadenceBridge';
+import { cadenceShareFile, isAndroidApp } from '../platform/cadenceBridge';
 
 interface AcapellaLabViewProps {
   outputDeviceId: string;
@@ -51,6 +51,7 @@ export const AcapellaLabView: React.FC<AcapellaLabViewProps> = ({
   pitchEngine,
   onAddToLibrary,
 }) => {
+  const mobile = isAndroidApp();
   const [sourceMode, setSourceMode] = useState<'youtube' | 'local'>('youtube');
   const [engineMode, setEngineMode] = useState<'ai' | 'phase' | 'hybrid'>('ai');
 
@@ -89,9 +90,17 @@ export const AcapellaLabView: React.FC<AcapellaLabViewProps> = ({
 
   const isDirectYtUrl = /^https?:\/\/(www\.|music\.)?(youtube\.com|youtu\.be)\//i.test(ytInput.trim());
 
-  // Clean up audio preview element on unmount or stem switch
+  // Clean up audio preview element on unmount + listen to live YouTube download progress
   useEffect(() => {
+    const onYtProg = (evt: Event) => {
+      const d = (evt as CustomEvent<{ pct?: number; stage?: string }>).detail;
+      if (!d) return;
+      if (typeof d.pct === 'number') setPct((p) => Math.max(p, Math.min(25, Math.round(d.pct! * 0.25))));
+      if (d.stage) setStatusMsg(d.stage);
+    };
+    window.addEventListener('cadence:yt-progress', onYtProg);
     return () => {
+      window.removeEventListener('cadence:yt-progress', onYtProg);
       audioRef.current?.pause();
       audioRef.current = null;
     };
@@ -216,8 +225,8 @@ export const AcapellaLabView: React.FC<AcapellaLabViewProps> = ({
         if (!targetUrl) {
           throw new Error('Paste a YouTube URL or search and pick a song first.');
         }
-        setStatusMsg('Downloading audio via yt-dlp…');
-        setPct(10);
+        setStatusMsg(mobile ? 'Downloading audio from YouTube…' : 'Downloading audio via yt-dlp…');
+        setPct(8);
         fullPath = await window.cadence.autoSearch.downloadYt(jobId, targetUrl, 'full');
         title = ytTitle || pickedYt?.title || 'YouTube Track';
         artist = ytArtist || pickedYt?.channel || 'YouTube';
@@ -284,7 +293,7 @@ export const AcapellaLabView: React.FC<AcapellaLabViewProps> = ({
         guideSource = 'hybrid-mdx';
         phaseMeta = inv.meta;
       } else {
-        setStatusMsg('Separating vocals & instrumental (Kim_Vocal_2 AI)…');
+        setStatusMsg(mobile ? 'Extracting vocals (Fast Center-Cancel DSP)…' : 'Separating vocals & instrumental (Kim_Vocal_2 AI)…');
         const sep = await runMdxCleanVocals(fullBuf, (p, stage) => {
           setStatusMsg(stage);
           setPct(26 + Math.round(p * 0.7));
@@ -351,7 +360,7 @@ export const AcapellaLabView: React.FC<AcapellaLabViewProps> = ({
       let iBuf: AudioBuffer | null = null;
       if (output.instUrl) iBuf = await audioEngine.decodeFromMediaUrl(output.instUrl);
       const extracted = await extractMelodyFromAcapella(vBuf, undefined, {
-        engine: pitchEngine,
+        engine: mobile ? 'swiftf0' : pitchEngine,
         instBuffer: iBuf,
         instOffsetMs: output.phaseMeta?.offsetMs ?? 0,
       });
@@ -395,8 +404,11 @@ export const AcapellaLabView: React.FC<AcapellaLabViewProps> = ({
             Acapella Maker
           </h1>
           <p style={{ margin: '6px 0 0', fontSize: 15, color: 'var(--md-on-surface-variant)', maxWidth: 640 }}>
-            Pull clean vocal &amp; instrumental stems from any YouTube video or local MP3/WAV/FLAC using{' '}
-            <strong>yt-dlp</strong>, <strong>Spectral H(f)</strong>, and local <strong>Kim_Vocal_2 AI</strong>.
+            {mobile ? (
+              <>Pull vocal &amp; instrumental stems from YouTube or local audio using <strong>Spectral H(f)</strong> and <strong>Fast Center-Cancel DSP</strong>.</>
+            ) : (
+              <>Pull clean vocal &amp; instrumental stems from any YouTube video or local MP3/WAV/FLAC using <strong>yt-dlp</strong>, <strong>Spectral H(f)</strong>, and local <strong>Kim_Vocal_2 AI</strong>.</>
+            )}
           </p>
         </div>
 
@@ -408,7 +420,7 @@ export const AcapellaLabView: React.FC<AcapellaLabViewProps> = ({
               if (engineMode !== 'ai') setEngineMode('ai');
             }}
           >
-            <Youtube size={14} style={{ marginRight: 6, verticalAlign: -2 }} /> YouTube / yt-dlp
+            <Youtube size={14} style={{ marginRight: 6, verticalAlign: -2 }} /> {mobile ? 'YouTube' : 'YouTube / yt-dlp'}
           </button>
           <button
             className={`connected-btn ${sourceMode === 'local' ? 'active' : ''}`}
@@ -424,18 +436,19 @@ export const AcapellaLabView: React.FC<AcapellaLabViewProps> = ({
       <div className="expressive-card" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
         {sourceMode === 'youtube' ? (
           <>
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 8 }}>
               <input
                 className="m3-input"
-                placeholder="Paste a YouTube URL or type a song name to search…"
+                style={{ flex: 1, minWidth: 0 }}
+                placeholder="Paste a YouTube URL or song name…"
                 value={ytInput}
                 disabled={busy}
                 onChange={(e) => setYtInput(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && !isDirectYtUrl && handleYtSearch()}
               />
               {!isDirectYtUrl && (
-                <button className="btn-tonal" disabled={ytSearching || busy} onClick={handleYtSearch}>
-                  <Search size={16} /> {ytSearching ? 'Searching…' : 'Search YT'}
+                <button className="btn-tonal" style={{ flexShrink: 0 }} disabled={ytSearching || busy} onClick={handleYtSearch}>
+                  <Search size={16} /> {ytSearching ? '…' : 'Search'}
                 </button>
               )}
             </div>
@@ -551,9 +564,9 @@ export const AcapellaLabView: React.FC<AcapellaLabViewProps> = ({
                 disabled={sourceMode === 'youtube' || !localInstPath}
                 onClick={() => setEngineMode('hybrid')}
                 style={{ opacity: sourceMode === 'youtube' || !localInstPath ? 0.4 : 1 }}
-                title="Highest purity: runs Kim_Vocal_2 AI mask on top of H(f) phase inversion residual"
+                title={mobile ? 'H(f) phase inversion followed by Center-Cancel residual cleanup' : 'Highest purity: runs Kim_Vocal_2 AI mask on top of H(f) phase inversion residual'}
               >
-                Hybrid (H(f) + AI)
+                {mobile ? 'Hybrid (H(f)+CC)' : 'Hybrid (H(f) + AI)'}
               </button>
             </div>
           </div>
@@ -622,10 +635,10 @@ export const AcapellaLabView: React.FC<AcapellaLabViewProps> = ({
                   <span className="chip hit">
                     <Sparkles size={11} />
                     {output.guideSource === 'hybrid-mdx'
-                      ? 'Hybrid MDX'
+                      ? (mobile ? 'Hybrid CC' : 'Hybrid MDX')
                       : output.guideSource === 'phase-inversion'
                         ? `Null ${output.phaseMeta?.nullQuality ?? 0}%`
-                        : 'Kim_Vocal_2 AI'}
+                        : (mobile ? 'Center-Cancel' : 'Kim_Vocal_2 AI')}
                   </span>
                 </div>
                 <div style={{ fontSize: 13, color: 'var(--md-on-surface-variant)', marginTop: 2 }}>
@@ -674,8 +687,15 @@ export const AcapellaLabView: React.FC<AcapellaLabViewProps> = ({
                 <Download size={16} /> Export Instrumental (.wav)
               </button>
             )}
-            <button className="btn-glass" onClick={() => window.cadence.files.showInFolder(output.vocalsPath)}>
-              <FolderOpen size={16} /> Show in Folder
+            <button
+              className="btn-glass"
+              onClick={() =>
+                mobile
+                  ? cadenceShareFile(output.vocalsPath, 'audio/wav', `${output.title} (Acapella)`)
+                  : window.cadence.files.showInFolder(output.vocalsPath)
+              }
+            >
+              <FolderOpen size={16} /> {mobile ? 'Share Stem' : 'Show in Folder'}
             </button>
             <button className="btn-glass" disabled={sendingToLib} onClick={handleSendToLibrary}>
               <PlayCircle size={16} color="var(--md-primary)" />

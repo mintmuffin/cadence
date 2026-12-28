@@ -534,16 +534,32 @@ export class CadenceAudioEngine {
     const ctx = await this.ensureContext();
     this.stopMic();
 
+    const baseAudio: MediaTrackConstraints = {
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+    };
     const constraints: MediaStreamConstraints = {
-      audio: {
-        deviceId: settings.deviceId && settings.deviceId !== 'default' ? { exact: settings.deviceId } : undefined,
-        echoCancellation: false,
-        noiseSuppression: false,
-        autoGainControl: false,
-      },
+      audio:
+        settings.deviceId && settings.deviceId !== 'default'
+          ? { ...baseAudio, deviceId: { exact: settings.deviceId } }
+          : baseAudio,
     };
 
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (err: any) {
+      if (
+        settings.deviceId &&
+        settings.deviceId !== 'default' &&
+        (err?.name === 'OverconstrainedError' || err?.name === 'NotFoundError')
+      ) {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: baseAudio });
+      } else {
+        throw err;
+      }
+    }
     this.micStream = stream;
     this.micSource = ctx.createMediaStreamSource(stream);
     this.micGainNode = ctx.createGain();

@@ -1,62 +1,76 @@
-/* Material 3 Expressive Responsive Layout for Android Phones (portrait & compact screens) */
+/* Material 3 Expressive Native-Grade Mobile Layout for Android Phones */
 
 html.is-mobile .titlebar {
   display: none !important;
 }
 
 html.is-mobile .app-shell {
-  padding-top: env(safe-area-inset-top, 0px);
+  padding-top: var(--safe-top, env(safe-area-inset-top, 0px));
+  padding-left: var(--safe-left, env(safe-area-inset-left, 0px));
+  padding-right: var(--safe-right, env(safe-area-inset-right, 0px));
 }
 
 /* Remove stuck hover states on touch screens */
 @media (hover: none) and (pointer: coarse) {
-  .nav-item:hover {
-    transform: none;
-  }
+  .nav-item:hover,
   .btn-primary:hover,
   .btn-tonal:hover,
   .btn-icon:hover,
-  .expressive-card.interactive:hover {
+  .expressive-card.interactive:hover,
+  .connected-btn:hover {
     transform: none;
     filter: none;
   }
 }
 
-/* Bottom Navigation Bar + Mobile Responsive Layouts */
-@media (max-width: 820px), (pointer: coarse) and (max-width: 960px) {
+/* Hide bottom nav smoothly when the soft keyboard is open so inputs & buttons are never covered */
+html.kb-open .nav-rail {
+  display: none !important;
+}
+
+html.kb-open .workspace-body {
+  padding-bottom: 8px !important;
+}
+
+/* ===== Portrait Phone Layout (Bottom Navigation Bar) ===== */
+@media (max-width: 820px) and (orientation: portrait), (pointer: coarse) and (max-width: 720px) {
   .workspace-body {
     flex-direction: column;
-    padding: 6px 8px calc(80px + env(safe-area-inset-bottom, 0px)) 8px;
+    padding: 4px 6px calc(74px + var(--safe-bottom, env(safe-area-inset-bottom, 0px))) 6px;
     gap: 6px;
   }
 
   .nav-rail {
     position: fixed;
-    left: 8px;
-    right: 8px;
-    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    left: calc(8px + var(--safe-left, env(safe-area-inset-left, 0px)));
+    right: calc(8px + var(--safe-right, env(safe-area-inset-right, 0px)));
+    bottom: calc(6px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
     width: auto;
     height: 62px;
-    padding: 6px 6px;
+    padding: 4px 6px;
     flex-direction: row;
-    justify-content: space-between;
+    justify-content: space-around;
     align-items: center;
     border-radius: 26px;
     gap: 2px;
     z-index: 90;
   }
 
-  .nav-rail .nav-spacer {
-    display: none;
+  .nav-rail .nav-spacer,
+  .nav-rail .rail-fab-wrap,
+  .nav-rail .rail-mic-btn {
+    display: none !important;
   }
 
   .nav-rail .nav-item {
     width: auto;
     flex: 1;
     min-width: 0;
-    padding: 4px 1px;
-    gap: 2px;
-    font-size: 9.5px;
+    padding: 5px 2px;
+    gap: 3px;
+    font-size: 10.5px;
+    font-weight: 600;
+    border-radius: 18px;
     overflow: hidden;
   }
 
@@ -65,51 +79,26 @@ html.is-mobile .app-shell {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    line-height: 1.1;
   }
 
   .nav-rail .nav-item .nav-pill {
     width: 100%;
-    max-width: 44px;
-    height: 28px;
-  }
-
-  /* Float + FAB above bottom bar on non-Stage tabs (hidden on Stage so toolbar is 100% clear!) */
-  .nav-rail .rail-fab-wrap {
-    position: fixed !important;
-    right: 16px;
-    bottom: calc(80px + env(safe-area-inset-bottom, 0px));
-    margin-bottom: 0 !important;
-    z-index: 95;
-  }
-
-  .nav-rail.on-stage .rail-fab-wrap {
-    display: none !important;
-  }
-
-  .nav-rail .rail-fab-wrap .glass-strong {
-    left: auto !important;
-    right: 0 !important;
-    top: auto !important;
-    bottom: 64px !important;
-  }
-
-  .nav-rail .rail-mic-btn {
-    width: 38px !important;
-    height: 38px !important;
-    flex-shrink: 0;
-    margin-left: 2px;
+    max-width: 52px;
+    height: 30px;
   }
 
   .main-content {
-    border-radius: 26px;
+    border-radius: 24px;
   }
 
   .scroll-area {
-    padding: 16px 14px 86px;
+    padding: 14px 12px 24px;
   }
 
   .scroll-area h1 {
-    font-size: 24px !important;
+    font-size: 23px !important;
+    line-height: 1.15;
   }
 
   .expressive-card {
@@ -117,14 +106,14 @@ html.is-mobile .app-shell {
     border-radius: 20px;
   }
 
-  /* Stack all semantic grids cleanly on narrow portrait screens */
+  /* Stack grids cleanly on portrait phones */
   .grid-2,
   .grid-3,
   .grid-2-auto,
   .warmup-grid,
   .mix-popover-grid {
     grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
+    gap: 10px;
   }
 
   .song-grid,
@@ -135,6 +124,117 @@ html.is-mobile .app-shell {
 
   .storefront-field {
     width: 100%;
+  }
+
+  /* ===== Stage Mobile Redesign (gives ~50% vertical space to lyrics!) ===== */
+  .stage-root {
+    padding: 8px 8px 8px;
+    gap: 6px;
+  }
+
+  .stage-header-row {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .stage-title-text {
+    font-size: 16px !important;
+    line-height: 1.15;
+  }
+
+  .stage-actions-row {
+    width: auto;
+    flex-wrap: nowrap;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .stage-mobile-inline-tuner {
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    padding: 5px 10px 6px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    gap: 6px;
+  }
+
+  .stage-mobile-inline-tuner > div {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .stage-mobile-overflow {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    width: min(240px, calc(100vw - 24px));
+    border-radius: 22px;
+    padding: 8px;
+    z-index: 95;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .stage-toolbar {
+    padding: 8px 10px 10px;
+    border-radius: 22px;
+    gap: 6px;
+  }
+
+  .stage-toolbar-row {
+    flex-wrap: nowrap;
+    gap: 6px;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .stage-toolbar-group {
+    flex-wrap: nowrap;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .stage-controls-sheet {
+    max-height: 56dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--md-surface-high) !important;
+  }
+
+  .lyrics-scroll {
+    padding: 8px 8px 14px !important;
+    overflow-x: hidden !important;
+    gap: 10px !important;
+    mask-image: linear-gradient(to bottom, transparent 0%, black 7%, black 92%, transparent 100%) !important;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 7%, black 92%, transparent 100%) !important;
+  }
+
+  /* CueTicker mobile wrapping so long lines never clip */
+  .cue-ticker-box {
+    height: auto !important;
+    min-height: 50px;
+    padding: 6px 10px 9px !important;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+  }
+
+  .cue-ticker-row {
+    position: relative !important;
+    left: auto !important;
+    right: auto !important;
+    top: auto !important;
+    transform: none !important;
+    white-space: normal !important;
+    flex-wrap: wrap !important;
+    padding: 0 2px !important;
   }
 
   /* Warmup tab phone layout */
@@ -152,89 +252,16 @@ html.is-mobile .app-shell {
     font-size: 32px !important;
   }
 
-  /* Stage tab phone layout */
-  .stage-root {
-    padding: 10px 10px 10px;
-    gap: 8px;
-  }
-
-  .stage-header-row {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-  }
-
-  .stage-title-text {
-    font-size: 18px !important;
-  }
-
-  .stage-actions-row {
-    gap: 6px;
-    width: 100%;
-  }
-
-  .stage-tuning-pill {
-    width: 100%;
-    justify-content: space-around;
-    padding: 6px 10px;
-    gap: 6px;
-  }
-
-  .stage-tuning-pill > div {
-    min-width: 0 !important;
-  }
-
-  .stage-toolbar {
-    padding: 10px 10px 12px;
-    border-radius: 22px;
-    gap: 8px;
-  }
-
-  .stage-toolbar-row {
-    gap: 8px;
-    justify-content: space-between;
-  }
-
-  .stage-toolbar-group {
-    gap: 6px;
-  }
-
-  .lyrics-scroll {
-    padding: 10px 10px 16px !important;
-    mask-image: linear-gradient(to bottom, transparent 0%, black 8%, black 92%, transparent 100%) !important;
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 8%, black 92%, transparent 100%) !important;
-  }
-
-  /* CueTicker mobile wrapping so long lines never clip left/right */
-  .cue-ticker-box {
-    height: auto !important;
-    min-height: 70px;
-    padding: 8px 10px 12px !important;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: 4px;
-  }
-
-  .cue-ticker-row {
-    position: relative !important;
-    top: auto !important;
-    transform: none !important;
-    white-space: normal !important;
-    flex-wrap: wrap !important;
-    padding: 0 4px !important;
-  }
-
   /* Touch-friendly controls */
   .btn-primary,
   .btn-tonal,
   .btn-glass {
-    min-height: 38px;
+    min-height: 40px;
   }
 
   .key-step-btn {
-    width: 34px !important;
-    height: 34px !important;
+    width: 36px !important;
+    height: 36px !important;
   }
 
   .connected-group {
@@ -242,36 +269,59 @@ html.is-mobile .app-shell {
     overflow-x: auto;
   }
 
-  /* Full-width bottom-sheet modals on mobile */
+  .connected-btn {
+    padding: 7px 11px;
+    font-size: 11.5px;
+  }
+
+  /* Enlarge touch hit area on range sliders */
+  .m3-slider {
+    height: 18px;
+  }
+  .m3-slider::-webkit-slider-thumb {
+    width: 22px;
+    height: 22px;
+    box-shadow: -800px 0 0 790px var(--md-primary);
+  }
+
+  /* Full-width bottom-sheet modals safely padded inside status + nav bar */
   .modal-backdrop {
-    padding: 6px;
+    padding: calc(10px + var(--safe-top, env(safe-area-inset-top, 0px))) 6px calc(8px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
     align-items: flex-end;
+    z-index: 120;
   }
 
   .modal-sheet {
     width: 100% !important;
     max-width: 100% !important;
-    max-height: 92dvh !important;
+    max-height: calc(100dvh - 18px - var(--safe-top, env(safe-area-inset-top, 0px)) - var(--safe-bottom, env(safe-area-inset-bottom, 0px))) !important;
     height: auto !important;
-    border-radius: 26px 26px 20px 20px;
+    border-radius: 26px;
   }
 
   .modal-sheet.lyrics-modal-sheet {
-    height: 90dvh !important;
+    height: calc(92dvh - var(--safe-top, env(safe-area-inset-top, 0px)) - var(--safe-bottom, env(safe-area-inset-bottom, 0px))) !important;
   }
 
   .modal-header {
-    padding: 14px 16px 10px;
+    padding: 12px 14px 10px;
+    gap: 8px;
   }
 
-  .modal-header .connected-group {
-    order: 3;
+  .modal-header-top {
     width: 100%;
+    display: flex;
+    align-items: flex-start;
     justify-content: space-between;
+    gap: 10px;
   }
 
   .modal-body {
-    padding: 12px 14px calc(18px + env(safe-area-inset-bottom, 0px));
+    padding: 12px 14px 16px;
+  }
+
+  .modal-footer {
+    padding: 10px 14px 12px;
   }
 
   /* Report modal hero wrap */
@@ -285,12 +335,57 @@ html.is-mobile .app-shell {
     width: 100%;
   }
 
-  /* Keep updater toast cleanly above the bottom nav bar */
+  /* Keep updater toast cleanly above the bottom nav bar (and beneath modals!) */
   .updater-toast {
     left: 10px;
     right: 10px;
-    bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(76px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
     justify-content: space-between;
     border-radius: 20px;
+  }
+}
+
+/* ===== Landscape Phone Layout (Compact Side Rail so Stage isn't crushed!) ===== */
+@media (orientation: landscape) and (max-height: 520px) and (min-width: 560px) {
+  .workspace-body {
+    flex-direction: row;
+    padding: 4px calc(6px + var(--safe-right, env(safe-area-inset-right, 0px))) calc(4px + var(--safe-bottom, env(safe-area-inset-bottom, 0px))) calc(4px + var(--safe-left, env(safe-area-inset-left, 0px)));
+    gap: 6px;
+  }
+
+  .nav-rail {
+    width: 60px;
+    padding: 8px 4px;
+    border-radius: 20px;
+    gap: 2px;
+  }
+
+  .nav-rail .nav-spacer,
+  .nav-rail .rail-fab-wrap,
+  .nav-rail .rail-mic-btn {
+    display: none !important;
+  }
+
+  .nav-rail .nav-item {
+    width: 52px;
+    padding: 4px 2px;
+    font-size: 9px;
+    gap: 2px;
+  }
+
+  .nav-rail .nav-item .nav-pill {
+    width: 42px;
+    height: 26px;
+  }
+
+  .stage-root {
+    padding: 6px 8px;
+    gap: 4px;
+  }
+
+  .stage-toolbar {
+    padding: 6px 10px;
+    gap: 4px;
+    border-radius: 18px;
   }
 }

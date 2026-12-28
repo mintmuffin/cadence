@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Search, X, Sparkles, CheckCircle2, Music, Disc3, FileMusic, Wand2 } from 'lucide-react';
 import { AutoSearchResult, LyricDoc, OnlineKaraokeHit, SongRecord, YtCandidate } from '../types';
@@ -11,12 +11,14 @@ import { parseKaraokeMidi, parseUltraStarTxt } from '../audio/karaokeImport';
 import { formatTime, uid } from '../utils/music';
 import { M3ELoadingIndicator } from './ExpressiveShapes';
 import { AssetDownloadBanner } from './AssetDownloadBanner';
+import { isAndroidApp } from '../platform/cadenceBridge';
 
 interface AutoSearchModalProps {
   pitchEngine: 'fcpe' | 'swiftf0';
   autoRomanize: boolean;
   romanizeStyle: 'singable' | 'macron';
   showRomanization: boolean;
+  initialQuery?: string;
   onCreated: (song: SongRecord) => Promise<void>;
   onClose: () => void;
 }
@@ -26,10 +28,13 @@ export const AutoSearchModal: React.FC<AutoSearchModalProps> = ({
   autoRomanize,
   romanizeStyle,
   showRomanization,
+  initialQuery = '',
   onCreated,
   onClose,
 }) => {
-  const [query, setQuery] = useState('');
+  const mobile = isAndroidApp();
+  const [query, setQuery] = useState(initialQuery);
+  const autoRanRef = useRef(false);
   const [searching, setSearching] = useState(false);
   const [result, setResult] = useState<AutoSearchResult | null>(null);
   const [selectedFull, setSelectedFull] = useState<YtCandidate | null>(null);
@@ -42,8 +47,24 @@ export const AutoSearchModal: React.FC<AutoSearchModalProps> = ({
   const [pct, setPct] = useState(0);
   const [error, setError] = useState('');
 
-  const handleSearch = async () => {
-    if (!query.trim()) return;
+  // Live download progress from Android NewPipe / yt-dlp
+  useEffect(() => {
+    const onYtProg = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ role?: string; pct?: number; stage?: string }>).detail;
+      if (!detail) return;
+      const base = detail.role === 'inst' ? 22 : 6;
+      const span = detail.role === 'inst' ? 16 : 16;
+      if (typeof detail.pct === 'number') {
+        setPct((prev) => Math.max(prev, Math.min(40, base + Math.round((detail.pct! / 100) * span))));
+      }
+      if (detail.stage) setStepMsg(detail.stage);
+    };
+    window.addEventListener('cadence:yt-progress', onYtProg);
+    return () => window.removeEventListener('cadence:yt-progress', onYtProg);
+  }, []);
+
+  const runSearch = async (termRaw: string) => {
+    if (!termRaw.trim()) return;
     setSearching(true);
     setError('');
     setResult(null);
@@ -51,7 +72,7 @@ export const AutoSearchModal: React.FC<AutoSearchModalProps> = ({
     setSelectedInst(null);
     setSelectedKaraoke(null);
     try {
-      const res = await window.cadence.autoSearch.search(query.trim());
+      const res = await window.cadence.autoSearch.search(termRaw.trim());
       setResult(res);
       setSelectedFull(res.fullCandidates[0] || null);
       const topInst = res.instCandidates[0] || null;
@@ -59,11 +80,20 @@ export const AutoSearchModal: React.FC<AutoSearchModalProps> = ({
       setUseAiSep(!topInst);
       setSelectedKaraoke(res.usdbHits[0] || null);
     } catch (e: any) {
-      setError(e?.message || 'Auto search failed.');
+      setError(String(e?.message || 'Auto search failed.'));
     } finally {
       setSearching(false);
     }
   };
+
+  useEffect(() => {
+    if (initialQuery.trim() && !autoRanRef.current) {
+      autoRanRef.current = true;
+      runSearch(initialQuery.trim());
+    }
+  }, [initialQuery]);
+
+  const handleSearch = () => runSearch(query);
 
   const handleBuild = async () => {
     if (!result || !selectedFull) return;
@@ -74,16 +104,16 @@ export const AutoSearchModal: React.FC<AutoSearchModalProps> = ({
     const artist = result.canonical.artist || 'Unknown Artist';
 
     try {
-      // 1) Download Full Song via yt-dlp
-      setStepMsg('Downloading full song audio (yt-dlp)…');
-      setPct(10);
+      // 1) Download Full Song
+      setStepMsg(mobile ? 'Downloading full song from YouTube…' : 'Downloading full song audio (yt-dlp)…');
+      setPct(8);
       const storedFull = await window.cadence.autoSearch.downloadYt(songId, selectedFull.url, 'full');
 
-      // 2) Download Instrumental (unless AI separation selected)
+      // 2) Download Instrumental (unless single-track separation selected)
       let storedInst: string | undefined;
       if (!useAiSep && selectedInst) {
-        setStepMsg('Downloading instrumental audio (yt-dlp)…');
-        setPct(26);
+        setStepMsg(mobile ? 'Downloading instrumental from YouTube…' : 'Downloading instrumental audio (yt-dlp)…');
+        setPct(24);
         storedInst = await window.cadence.autoSearch.downloadYt(songId, selectedInst.url, 'inst');
       }
 
@@ -146,7 +176,7 @@ export const AutoSearchModal: React.FC<AutoSearchModalProps> = ({
         guideBuf = inv.audioBuffer;
         phaseMeta = inv.meta;
       } else {
-        setStepMsg('Separating vocals + instrumental (Kim_Vocal_2 AI)…');
+        setStepMsg(mobile ? 'Extracting vocal guide (Fast Center-Cancel DSP)…' : 'Separating vocals + instrumental (Kim_Vocal_2 AI)…');
         const sep = await runMdxCleanVocals(fBuf, (p, stage) => {
           setStepMsg(stage);
           setPct(52 + Math.round(p * 0.28));
@@ -159,7 +189,7 @@ export const AutoSearchModal: React.FC<AutoSearchModalProps> = ({
         guideSource = 'ai-mdx';
       }
 
-      // 5) Load USDB/Archive karaoke notes if selected, else run FCPE + SwiftF0 Ensemble!
+      // 5) Load USDB/Archive karaoke notes if selected, else run pitch extraction!
       let referencePitch: SongRecord['referencePitch'];
       let noteBlocks: SongRecord['noteBlocks'];
       let noteSource: SongRecord['noteSource'] = 'none';
@@ -185,10 +215,10 @@ export const AutoSearchModal: React.FC<AutoSearchModalProps> = ({
       }
 
       if (!noteBlocks || noteBlocks.length === 0) {
-        setStepMsg(`Extracting singing pitch (${pitchEngine.toUpperCase()} + SwiftF0 ensemble)…`);
+        setStepMsg(mobile ? 'Extracting singing pitch (SwiftF0 AI)…' : `Extracting singing pitch (${pitchEngine.toUpperCase()} + SwiftF0 ensemble)…`);
         setPct(82);
         const extracted = await extractMelodyFromAcapella(guideBuf, undefined, {
-          engine: pitchEngine,
+          engine: mobile ? 'swiftf0' : pitchEngine,
           instBuffer: instBuf,
           instOffsetMs: phaseMeta?.offsetMs ?? 0,
         });
@@ -255,50 +285,70 @@ export const AutoSearchModal: React.FC<AutoSearchModalProps> = ({
         style={{ width: 'min(920px, 95vw)', maxHeight: '88dvh' }}
       >
         <div className="modal-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <div
-              style={{
-                width: 44,
-                height: 44,
-                borderRadius: 16,
-                background: 'var(--md-primary-soft)',
-                color: 'var(--md-primary)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Wand2 size={22} />
+          <div className="modal-header-top" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+              <div
+                style={{
+                  width: mobile ? 38 : 44,
+                  height: mobile ? 38 : 44,
+                  borderRadius: 14,
+                  background: 'var(--md-primary-soft)',
+                  color: 'var(--md-primary)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <Wand2 size={mobile ? 19 : 22} />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <h2 style={{ margin: 0, fontSize: mobile ? 18 : 21, fontWeight: 800 }}>Auto Search &amp; Build</h2>
+                <p style={{ margin: '2px 0 0', fontSize: 11.5, color: 'var(--md-on-surface-variant)' }}>
+                  {mobile ? 'YouTube, karaoke notes, cover art & 7 lyrics sources' : 'Searches YouTube (yt-dlp), USDB, Archive.org, iTunes art & all 7 lyrics platforms in one click'}
+                </p>
+              </div>
             </div>
-            <div>
-              <h2 style={{ margin: 0, fontSize: 21, fontWeight: 800 }}>Auto Search &amp; Build</h2>
-              <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
-                Searches YouTube (yt-dlp), USDB, Archive.org, iTunes art &amp; all 7 lyrics platforms in one click
-              </p>
-            </div>
+            <button className="btn-icon" style={{ flexShrink: 0 }} disabled={building} onClick={onClose}>
+              <X size={18} />
+            </button>
           </div>
-          <button className="btn-icon" disabled={building} onClick={onClose}>
-            <X size={18} />
-          </button>
         </div>
 
-        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <AssetDownloadBanner ids={['ytdlp', 'mdx']} compact />
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 8 }}>
             <input
               className="m3-input"
-              placeholder="Type song name & artist (e.g. Avril Lavigne What The Hell)"
+              style={{ flex: 1, minWidth: 0 }}
+              placeholder={mobile ? 'Song name or YouTube URL…' : 'Type song name & artist (e.g. Avril Lavigne What The Hell)'}
               value={query}
               disabled={building}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && !searching && !building && handleSearch()}
             />
-            <button className="btn-primary" disabled={searching || building} onClick={handleSearch}>
-              <Search size={16} /> {searching ? 'Searching…' : 'Search'}
+            <button className="btn-primary" style={{ flexShrink: 0, padding: mobile ? '10px 14px' : '12px 20px' }} disabled={searching || building} onClick={handleSearch}>
+              <Search size={16} /> {searching ? '…' : 'Search'}
             </button>
           </div>
 
-          {error && <div className="chip miss" style={{ padding: '10px 14px', fontSize: 12 }}>{error}</div>}
+          {error && (
+            <div
+              style={{
+                padding: '12px 14px',
+                borderRadius: 16,
+                background: 'rgba(255, 123, 148, 0.14)',
+                border: '1px solid rgba(255, 123, 148, 0.35)',
+                color: 'var(--pitch-miss)',
+                fontSize: 12,
+                lineHeight: 1.45,
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+              }}
+            >
+              {error}
+            </div>
+          )}
 
           {searching && (
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, padding: '42px 0' }}>
@@ -342,7 +392,7 @@ export const AutoSearchModal: React.FC<AutoSearchModalProps> = ({
               <div className="grid-2">
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 7, minWidth: 0 }}>
                   <div style={{ fontSize: 12, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <Music size={14} color="var(--md-primary)" /> Full Song (yt-dlp)
+                    <Music size={14} color="var(--md-primary)" /> Full Song {mobile ? '(YouTube)' : '(yt-dlp)'}
                   </div>
                   {result.fullCandidates.map((c) => {
                     const active = selectedFull?.id === c.id;
@@ -353,26 +403,34 @@ export const AutoSearchModal: React.FC<AutoSearchModalProps> = ({
                         onClick={() => setSelectedFull(c)}
                         style={{
                           textAlign: 'left',
-                          padding: '10px 12px',
+                          padding: '8px 10px',
                           borderRadius: 16,
                           cursor: 'pointer',
                           overflow: 'hidden',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 10,
                           border: active ? '2px solid var(--md-primary)' : '1px solid var(--md-glass-border)',
                           background: active ? 'var(--md-primary-soft)' : 'rgba(255,255,255,0.03)',
                         }}
                       >
-                        <div style={{ fontSize: 12.5, fontWeight: 700, display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.title}</span>
-                          <span className="tabular" style={{ opacity: 0.75, flexShrink: 0 }}>{formatTime(c.durationSec)}</span>
+                        {c.thumbnail && (
+                          <img src={c.thumbnail} alt="" style={{ width: 52, height: 32, borderRadius: 8, objectFit: 'cover', flexShrink: 0 }} />
+                        )}
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: 12.5, fontWeight: 700, display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.title}</span>
+                            <span className="tabular" style={{ opacity: 0.75, flexShrink: 0 }}>{formatTime(c.durationSec)}</span>
+                          </div>
+                          <div style={{ fontSize: 11, color: 'var(--md-on-surface-variant)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.channel}</div>
                         </div>
-                        <div style={{ fontSize: 11, color: 'var(--md-on-surface-variant)', marginTop: 2 }}>{c.channel}</div>
                       </button>
                     );
                   })}
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 7, minWidth: 0 }}>
-                  <div style={{ fontSize: 12, fontWeight: 800, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ fontSize: 12, fontWeight: 800, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                     <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <Disc3 size={14} color="var(--md-tertiary)" /> Instrumental
                     </span>
@@ -381,7 +439,7 @@ export const AutoSearchModal: React.FC<AutoSearchModalProps> = ({
                       style={{ borderRadius: 99, padding: '3px 10px', fontSize: 10.5 }}
                       onClick={() => setUseAiSep((v) => !v)}
                     >
-                      {useAiSep ? 'AI Separate ON' : 'Use AI Separate'}
+                      {mobile ? (useAiSep ? 'Center-Cancel ON' : 'Use Center-Cancel') : (useAiSep ? 'AI Separate ON' : 'Use AI Separate')}
                     </button>
                   </div>
 
@@ -394,19 +452,27 @@ export const AutoSearchModal: React.FC<AutoSearchModalProps> = ({
                         onClick={() => setSelectedInst(c)}
                         style={{
                           textAlign: 'left',
-                          padding: '10px 12px',
+                          padding: '8px 10px',
                           borderRadius: 16,
                           cursor: 'pointer',
                           overflow: 'hidden',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 10,
                           border: active ? '2px solid var(--md-tertiary)' : '1px solid var(--md-glass-border)',
                           background: active ? 'var(--md-tertiary-soft)' : 'rgba(255,255,255,0.03)',
                         }}
                       >
-                        <div style={{ fontSize: 12.5, fontWeight: 700, display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.title}</span>
-                          <span className="tabular" style={{ opacity: 0.75, flexShrink: 0 }}>{formatTime(c.durationSec)}</span>
+                        {c.thumbnail && (
+                          <img src={c.thumbnail} alt="" style={{ width: 52, height: 32, borderRadius: 8, objectFit: 'cover', flexShrink: 0 }} />
+                        )}
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: 12.5, fontWeight: 700, display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.title}</span>
+                            <span className="tabular" style={{ opacity: 0.75, flexShrink: 0 }}>{formatTime(c.durationSec)}</span>
+                          </div>
+                          <div style={{ fontSize: 11, color: 'var(--md-on-surface-variant)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.channel}</div>
                         </div>
-                        <div style={{ fontSize: 11, color: 'var(--md-on-surface-variant)', marginTop: 2 }}>{c.channel}</div>
                       </button>
                     );
                   })}
@@ -415,7 +481,11 @@ export const AutoSearchModal: React.FC<AutoSearchModalProps> = ({
                     <div className="expressive-card" style={{ padding: 14, fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
                       <Sparkles size={15} color="var(--md-primary)" style={{ marginBottom: 6 }} />
                       <div>
-                        Will download only the <strong>Full Song</strong> and cleanly separate Vocals + Instrumental locally using <strong>Kim_Vocal_2 AI</strong> (~2 min on CPU).
+                        {mobile ? (
+                          <>Will download only the <strong>Full Song</strong> and isolate vocals instantly using <strong>Fast Center-Cancel DSP</strong>.</>
+                        ) : (
+                          <>Will download only the <strong>Full Song</strong> and cleanly separate Vocals + Instrumental locally using <strong>Kim_Vocal_2 AI</strong> (~2 min on CPU).</>
+                        )}
                       </div>
                     </div>
                   )}
@@ -446,30 +516,35 @@ export const AutoSearchModal: React.FC<AutoSearchModalProps> = ({
                 </div>
               )}
 
-              {building && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '12px 16px', borderRadius: 20, background: 'var(--md-primary-soft)' }}>
-                  <M3ELoadingIndicator size={34} />
-                  <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: 13, fontWeight: 700 }}>{stepMsg}</div>
-                    <div style={{ height: 6, marginTop: 6, borderRadius: 99, background: 'rgba(255,255,255,0.14)', overflow: 'hidden' }}>
-                      <div style={{ width: `${pct}%`, height: '100%', background: 'var(--md-primary)', transition: 'width 0.25s ease' }} />
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <button
-                className="btn-primary"
-                style={{ width: '100%', padding: '14px 20px', fontSize: 15 }}
-                disabled={building || !selectedFull}
-                onClick={handleBuild}
-              >
-                <Wand2 size={18} />
-                {building ? 'Building Karaoke Song…' : 'Download & Build Karaoke Song'}
-              </button>
             </>
           )}
         </div>
+
+        {result && !searching && (
+          <div className="modal-footer">
+            {building && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 12px', borderRadius: 16, background: 'var(--md-primary-soft)' }}>
+                <M3ELoadingIndicator size={28} />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{stepMsg}</div>
+                  <div style={{ height: 5, marginTop: 5, borderRadius: 99, background: 'rgba(255,255,255,0.14)', overflow: 'hidden' }}>
+                    <div style={{ width: `${pct}%`, height: '100%', background: 'var(--md-primary)', transition: 'width 0.25s ease' }} />
+                  </div>
+                </div>
+                <span className="tabular" style={{ fontSize: 12.5, fontWeight: 800, color: 'var(--md-primary)' }}>{pct}%</span>
+              </div>
+            )}
+            <button
+              className="btn-primary"
+              style={{ width: '100%', padding: '13px 20px', fontSize: 14.5 }}
+              disabled={building || !selectedFull}
+              onClick={handleBuild}
+            >
+              <Wand2 size={17} />
+              {building ? 'Building Karaoke Song…' : 'Download & Build Karaoke Song'}
+            </button>
+          </div>
+        )}
       </motion.div>
     </div>
   );

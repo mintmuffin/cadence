@@ -4,6 +4,7 @@ import { Mic2, Headphones, Volume2, Activity, X, CheckCircle2, Zap } from 'lucid
 import { MicSettings } from '../types';
 import { audioEngine } from '../audio/audioEngine';
 import { midiToNoteName } from '../utils/music';
+import { cadenceGetMicPermission, cadenceHaptic, cadenceOpenAppSettings, isAndroidApp } from '../platform/cadenceBridge';
 
 interface MicWizardModalProps {
   settings: MicSettings;
@@ -26,7 +27,9 @@ export const MicWizardModal: React.FC<MicWizardModalProps> = ({
   onToggleMic,
   onClose,
 }) => {
+  const mobile = isAndroidApp();
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [micPermGranted, setMicPermGranted] = useState(true);
   const [error, setError] = useState('');
   const [calibrating, setCalibrating] = useState(false);
   const [calibStep, setCalibStep] = useState('');
@@ -38,7 +41,10 @@ export const MicWizardModal: React.FC<MicWizardModalProps> = ({
       ?.enumerateDevices()
       .then((list) => setDevices(list.filter((d) => d.kind === 'audioinput')))
       .catch(() => {});
-  }, [micActive]);
+    if (mobile) {
+      cadenceGetMicPermission().then(setMicPermGranted).catch(() => {});
+    }
+  }, [micActive, mobile]);
 
   const db = liveRms > 0.00001 ? Math.max(-72, Math.round(20 * Math.log10(liveRms))) : -72;
   const levelPct = Math.max(0, Math.min(100, ((db + 72) / 72) * 100));
@@ -64,13 +70,15 @@ export const MicWizardModal: React.FC<MicWizardModalProps> = ({
       }
     };
     await runBeat(4);
+    await new Promise((r) => setTimeout(r, 700));
     setCalibrating(false);
   };
 
   const recordTap = () => {
     if (!beatTime) return;
+    cadenceHaptic('light');
     const delta = Math.round(performance.now() - beatTime);
-    if (delta >= 0 && delta <= 450) {
+    if (delta >= 0 && delta <= 600) {
       const next = [...samples, delta];
       setSamples(next);
       const avg = Math.round(next.reduce((a, b) => a + b, 0) / next.length);
@@ -150,9 +158,28 @@ export const MicWizardModal: React.FC<MicWizardModalProps> = ({
             </span>
           </div>
 
-          {error && (
-            <div className="chip miss" style={{ padding: '10px 14px', fontSize: 12 }}>
-              {error}
+          {(error || (mobile && !micPermGranted)) && (
+            <div
+              style={{
+                padding: '10px 14px',
+                borderRadius: 16,
+                background: 'rgba(255,123,148,0.14)',
+                border: '1px solid rgba(255,123,148,0.35)',
+                color: 'var(--pitch-miss)',
+                fontSize: 12,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                flexWrap: 'wrap',
+              }}
+            >
+              <span>{error || 'Microphone permission is not granted yet.'}</span>
+              {mobile && (
+                <button className="btn-glass" style={{ padding: '5px 12px', fontSize: 11.5 }} onClick={() => cadenceOpenAppSettings()}>
+                  Open App Settings
+                </button>
+              )}
             </div>
           )}
 
@@ -297,13 +324,29 @@ export const MicWizardModal: React.FC<MicWizardModalProps> = ({
               value={settings.latencyOffsetMs}
               onChange={(e) => onUpdate({ ...settings, latencyOffsetMs: parseInt(e.target.value, 10) })}
             />
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 12, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
+              {[
+                { label: 'Wired 120ms', ms: 120 },
+                { label: 'Speaker 200ms', ms: 200 },
+                { label: 'BT 280ms', ms: 280 },
+              ].map((p) => (
+                <button
+                  key={p.ms}
+                  className={`btn-glass tabular ${settings.latencyOffsetMs === p.ms ? 'active' : ''}`}
+                  style={{ padding: '5px 10px', fontSize: 11 }}
+                  onClick={() => onUpdate({ ...settings, latencyOffsetMs: p.ms })}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 10, flexWrap: 'wrap' }}>
               <button className="btn-glass" onClick={runLatencyTest} disabled={calibrating}>
                 {calibrating ? 'Listening…' : 'Run Beep Sync Test'}
               </button>
               {calibrating && (
-                <button className="btn-primary" onClick={recordTap}>
-                  Tap / Space on Beep
+                <button className="btn-primary" style={{ minHeight: 44, padding: '10px 18px' }} onClick={recordTap}>
+                  Tap on Beep
                 </button>
               )}
               {calibStep && <span style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>{calibStep}</span>}
@@ -335,6 +378,11 @@ export const MicWizardModal: React.FC<MicWizardModalProps> = ({
                 disabled={!settings.monitorEnabled}
                 onChange={(e) => onUpdate({ ...settings, monitorVolume: parseFloat(e.target.value) })}
               />
+              {settings.monitorEnabled && (
+                <p style={{ margin: '6px 0 0', fontSize: 10.5, color: 'var(--pitch-close)' }}>
+                  Use headphones only — speakers will cause loud feedback!
+                </p>
+              )}
             </div>
 
             <div className="expressive-card" style={{ padding: 14, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>

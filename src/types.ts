@@ -337,7 +337,7 @@ export interface CadenceAPI {
       inst16kBuffer?: ArrayBuffer | null,
       fmin?: number,
       fmax?: number
-    ) => Promise<{ pitch: PitchPoint[]; notes: NoteBlock[]; engine: 'fcpe' }>;
+    ) => Promise<{ pitch: PitchPoint[]; notes: NoteBlock[]; engine: 'fcpe' | 'swiftf0' }>;
     getModelsStatus: () => Promise<{ fcpe: boolean; swiftf0: boolean; mdx: boolean }>;
   };
   audioAI: {

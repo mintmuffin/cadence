@@ -166,14 +166,20 @@ input, textarea {
 
 /* Graphics quality tiers: Ultra (high) / Balanced (PC default) / Lite (Android default) */
 html[data-graphics="performance"] .ambient-art {
-  filter: saturate(1.25) brightness(0.24);
-  opacity: 0.5;
-  transform: scale(1.02);
+  opacity: 0;
+  filter: none;
+}
+
+html[data-graphics="performance"] .ambient-backdrop {
+  background:
+    radial-gradient(ellipse 85% 58% at 15% 10%, var(--md-bg-aura-1), transparent 65%),
+    radial-gradient(ellipse 75% 55% at 88% 88%, var(--md-bg-aura-2), transparent 62%),
+    var(--md-surface-lowest);
 }
 
 html[data-graphics="performance"][data-theme="light"] .ambient-art {
-  filter: saturate(1.1) brightness(1.08);
-  opacity: 0.22;
+  opacity: 0;
+  filter: none;
 }
 
 html[data-graphics="performance"] .ambient-aura {
@@ -622,9 +628,11 @@ html[data-graphics="balanced"] .ambient-art {
   border-bottom-right-radius: var(--radius-pill);
 }
 
-.connected-btn:hover {
-  color: var(--md-on-surface);
-  background: rgba(255, 255, 255, 0.06);
+@media (hover: hover) and (pointer: fine) {
+  .connected-btn:hover {
+    color: var(--md-on-surface);
+    background: rgba(255, 255, 255, 0.06);
+  }
 }
 
 .connected-btn.active {
@@ -820,7 +828,7 @@ html[data-graphics="high"] .expressive-card {
   position: fixed;
   right: 26px;
   bottom: 24px;
-  z-index: 140;
+  z-index: 110;
   padding: 10px 14px;
   border-radius: 999px;
   display: flex;
@@ -907,7 +915,7 @@ html[data-graphics="high"] .expressive-card {
   border-radius: 50%;
   background: var(--md-on-primary);
   border: 3px solid var(--md-primary);
-  box-shadow: -400px 0 0 392px var(--md-primary);
+  box-shadow: -800px 0 0 792px var(--md-primary);
   cursor: pointer;
   transition: transform 0.2s var(--spring-expressive);
 }
@@ -952,7 +960,22 @@ html[data-graphics="high"] .expressive-card {
 .modal-body {
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 20px 26px 26px;
+}
+
+.modal-footer {
+  flex-shrink: 0;
+  padding: 12px 26px 18px;
+  border-top: 1px solid var(--md-glass-border);
+  background: rgba(20, 17, 28, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+[data-theme="light"] .modal-footer {
+  background: rgba(248, 245, 255, 0.85);
 }
 
 .tabular {

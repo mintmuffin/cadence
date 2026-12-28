@@ -12,13 +12,14 @@ import {
   Square,
   Sparkles,
   FileAudio,
+  MoreVertical,
 } from 'lucide-react';
 import { SongRecord } from '../types';
 import { PitchRibbon, LiveTrailPoint } from './PitchRibbon';
 import { CueTicker } from './CueTicker';
 import { MorphPlayButton, WavyProgressBar, ShapeBadge } from './ExpressiveShapes';
 import { findActiveLineIndex, formatTime, midiToNoteName } from '../utils/music';
-import { isAndroidApp } from '../platform/cadenceBridge';
+import { cadenceHaptic, isAndroidApp } from '../platform/cadenceBridge';
 
 interface PracticeStageProps {
   song: SongRecord | null;
@@ -57,6 +58,7 @@ interface PracticeStageProps {
   onOpenLyrics: () => void;
   onOpenSyncLab: () => void;
   onOpenMicWizard: () => void;
+  onToggleMic?: () => Promise<void>;
   onOpenReport: () => void;
   showRomanization: boolean;
   onToggleRomanization: () => void;
@@ -105,6 +107,7 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
   onOpenLyrics,
   onOpenSyncLab,
   onOpenMicWizard,
+  onToggleMic,
   onOpenReport,
   showRomanization,
   onToggleRomanization,
@@ -116,6 +119,7 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
   onAlignNotesToLyrics,
 }) => {
   const [mixOpen, setMixOpen] = useState(false);
+  const [overflowOpen, setOverflowOpen] = useState(false);
   const lyricsScrollRef = useRef<HTMLDivElement>(null);
   const activeLineRef = useRef<HTMLDivElement>(null);
 
@@ -182,44 +186,47 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
     <div className="stage-root">
       {/* Top Stage Header */}
       <div className="stage-header-row">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: mobile ? 10 : 12, minWidth: 0, flex: 1 }}>
           {cover ? (
             <img
               src={cover}
               alt={song.title}
               style={{
-                width: mobile ? 46 : 56,
-                height: mobile ? 46 : 56,
-                borderRadius: mobile ? 14 : 18,
+                width: mobile ? 40 : 56,
+                height: mobile ? 40 : 56,
+                borderRadius: mobile ? 12 : 18,
                 objectFit: 'cover',
                 boxShadow: '0 6px 18px rgba(0,0,0,0.32)',
                 flexShrink: 0,
               }}
             />
           ) : (
-            <ShapeBadge shape="cookie6" size={mobile ? 46 : 56} fill="var(--md-primary-container)">
-              <Sparkles size={mobile ? 18 : 22} color="var(--md-on-primary-container)" />
+            <ShapeBadge shape="cookie6" size={mobile ? 40 : 56} fill="var(--md-primary-container)">
+              <Sparkles size={mobile ? 16 : 22} color="var(--md-on-primary-container)" />
             </ShapeBadge>
           )}
           <div style={{ minWidth: 0, flex: 1 }}>
             <h1 className="stage-title-text" style={{ margin: 0, fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {song.title}
             </h1>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 12.5, color: 'var(--md-on-surface-variant)', marginTop: 2 }}>
-              <span>{song.artist}</span>
-              {song.guideSource === 'hybrid-mdx' && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: mobile ? 'nowrap' : 'wrap', overflow: 'hidden', fontSize: mobile ? 11.5 : 12.5, color: 'var(--md-on-surface-variant)', marginTop: 1 }}>
+              <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{song.artist}</span>
+              {!mobile && song.guideSource === 'hybrid-mdx' && (
                 <span className="chip hit">Hybrid MDX</span>
               )}
-              {song.guideSource === 'ai-mdx' && (
+              {!mobile && song.guideSource === 'ai-mdx' && (
                 <span className="chip hit">MDX AI</span>
               )}
-              {song.phaseMeta && song.guideSource !== 'hybrid-mdx' && (
+              {song.guideSource === 'ai-mdx' && mobile && (
+                <span className="chip hit" style={{ fontSize: 9.5, padding: '1px 6px', flexShrink: 0 }}>Center-Cancel</span>
+              )}
+              {!mobile && song.phaseMeta && song.guideSource !== 'hybrid-mdx' && (
                 <span className={`chip ${song.phaseMeta.nullQuality >= 60 ? 'hit' : 'close'}`}>
                   Null {song.phaseMeta.nullQuality}%
                 </span>
               )}
               {song.noteSource && song.noteSource !== 'none' && (
-                <span className={`chip ${song.noteSource === 'fcpe' || song.noteSource === 'swiftf0' ? 'hit' : 'primary'}`}>
+                <span className={`chip ${song.noteSource === 'fcpe' || song.noteSource === 'swiftf0' ? 'hit' : 'primary'}`} style={mobile ? { fontSize: 9.5, padding: '1px 6px', flexShrink: 0 } : undefined}>
                   {song.noteSource === 'ultrastar'
                     ? 'UltraStar'
                     : song.noteSource === 'midi'
@@ -227,17 +234,133 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
                       : song.noteSource === 'fcpe'
                         ? 'FCPE AI'
                         : song.noteSource === 'swiftf0'
-                          ? 'SwiftF0 AI'
+                          ? (mobile ? 'SwiftF0' : 'SwiftF0 AI')
                           : song.noteSource === 'demo'
                             ? 'Demo'
-                            : 'YIN Guide'}
+                            : 'YIN'}
                 </span>
               )}
             </div>
           </div>
         </div>
 
-        {/* Live Tuning Pill + Quick Actions */}
+        {/* Live Tuning Pill + Quick Actions (Compact 1-row Mic + Overflow on Android!) */}
+        {mobile ? (
+          <div className="stage-actions-row" style={{ position: 'relative' }}>
+            <button
+              className="btn-glass"
+              style={{
+                padding: '0 12px',
+                minHeight: 38,
+                fontSize: 12,
+                borderColor: micActive ? 'rgba(110,242,180,0.45)' : undefined,
+                background: micActive ? 'rgba(110,242,180,0.16)' : undefined,
+                color: micActive ? 'var(--pitch-hit)' : undefined,
+              }}
+              onClick={() => {
+                cadenceHaptic('light');
+                if (onToggleMic) onToggleMic().catch(() => onOpenMicWizard());
+                else onOpenMicWizard();
+              }}
+              title="Toggle microphone"
+            >
+              <Mic2 size={15} />
+              <span>{micActive ? 'Live' : 'Mic'}</span>
+            </button>
+            <button
+              className={`btn-icon ${overflowOpen ? 'active' : ''}`}
+              style={{ width: 38, height: 38 }}
+              onClick={() => setOverflowOpen((v) => !v)}
+              title="Song actions"
+            >
+              <MoreVertical size={18} />
+            </button>
+
+            {overflowOpen && (
+              <div
+                style={{ position: 'fixed', inset: 0, zIndex: 85 }}
+                onClick={() => setOverflowOpen(false)}
+              />
+            )}
+            <AnimatePresence>
+              {overflowOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -6, scale: 0.96 }}
+                  transition={{ duration: 0.16 }}
+                  className="glass-strong stage-mobile-overflow"
+                  style={{ background: 'var(--md-surface-high)' }}
+                >
+                  <button
+                    className="btn-glass"
+                    style={{ justifyContent: 'flex-start', border: 'none' }}
+                    onClick={() => { setOverflowOpen(false); onOpenLyrics(); }}
+                  >
+                    <Search size={15} /> Search / Edit Lyrics
+                  </button>
+                  {hasRomaji && (
+                    <button
+                      className={`btn-glass ${showRomanization ? 'active' : ''}`}
+                      style={{ justifyContent: 'flex-start', border: 'none' }}
+                      onClick={() => { setOverflowOpen(false); onToggleRomanization(); }}
+                    >
+                      <Sparkles size={15} /> Romaji: {showRomanization ? 'ON' : 'OFF'}
+                    </button>
+                  )}
+                  {song.fullAudioPath && song.instAudioPath && (
+                    <button
+                      className="btn-glass"
+                      style={{ justifyContent: 'flex-start', border: 'none' }}
+                      onClick={() => { setOverflowOpen(false); onOpenSyncLab(); }}
+                    >
+                      <SlidersHorizontal size={15} /> Sync Full + Inst
+                    </button>
+                  )}
+                  {song.lyrics &&
+                    song.lyrics.lines.length > 0 &&
+                    (song.noteBlocks?.length || song.referencePitch?.length) &&
+                    song.noteSource !== 'ultrastar' &&
+                    song.noteSource !== 'midi' && (
+                      <button
+                        className="btn-glass"
+                        style={{ justifyContent: 'flex-start', border: 'none' }}
+                        onClick={() => { setOverflowOpen(false); onAlignNotesToLyrics(); }}
+                      >
+                        <Sparkles size={15} color="var(--md-primary)" /> Snap Notes to Lyrics
+                      </button>
+                    )}
+                  {song.guideAudioPath &&
+                    song.noteSource !== 'ultrastar' &&
+                    song.noteSource !== 'midi' && (
+                      <button
+                        className="btn-glass"
+                        disabled={upgradingPitch}
+                        style={{ justifyContent: 'flex-start', border: 'none' }}
+                        onClick={() => { setOverflowOpen(false); onUpgradePitch(); }}
+                      >
+                        <Sparkles size={15} /> {upgradingPitch ? 'Analyzing…' : 'Re-analyze Pitch (SwiftF0)'}
+                      </button>
+                    )}
+                  <button
+                    className="btn-glass"
+                    style={{ justifyContent: 'flex-start', border: 'none' }}
+                    onClick={() => { setOverflowOpen(false); onOpenMicWizard(); }}
+                  >
+                    <Mic2 size={15} /> Mic &amp; Latency Setup
+                  </button>
+                  <button
+                    className="btn-glass"
+                    style={{ justifyContent: 'flex-start', border: 'none' }}
+                    onClick={() => { setOverflowOpen(false); onOpenReport(); }}
+                  >
+                    <BarChart3 size={15} /> Session Report
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        ) : (
         <div className="stage-actions-row">
           <div
             className="glass-surface stage-tuning-pill"
@@ -337,20 +460,51 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
             <BarChart3 size={15} />
           </button>
         </div>
+        )}
       </div>
 
       {/* Scrolling 60fps Pitch Ribbon Lane + Seamless M3E Cue Ticker */}
       <div
         className="glass-surface"
         style={{
-          borderRadius: 28,
-          padding: '8px 0 0',
+          borderRadius: mobile ? 22 : 28,
+          padding: mobile ? '2px 0 0' : '8px 0 0',
           background: 'rgba(12, 10, 20, 0.42)',
           overflow: 'hidden',
           flexShrink: 0,
         }}
       >
-        <div style={{ padding: '0 10px 4px' }}>
+        {mobile && (
+          <div className="stage-mobile-inline-tuner">
+            <div>
+              <span style={{ fontSize: 9, fontWeight: 800, opacity: 0.6 }}>TGT</span>
+              <span className="tabular" style={{ fontSize: 13, fontWeight: 800 }}>
+                {targetMidi !== null ? midiToNoteName(targetMidi) : '—'}
+              </span>
+            </div>
+            <div>
+              <span style={{ fontSize: 9, fontWeight: 800, opacity: 0.6 }}>YOU</span>
+              <span className="tabular" style={{ fontSize: 13, fontWeight: 800, color: pitchColor }}>
+                {micActive && liveMidi > 0 ? midiToNoteName(liveMidi) : '—'}
+              </span>
+            </div>
+            <div>
+              <span style={{ fontSize: 9, fontWeight: 800, opacity: 0.6 }}>Δ</span>
+              <span className="tabular" style={{ fontSize: 12.5, fontWeight: 800, color: pitchColor }}>
+                {liveCentError === null ? '—' : `${liveCentError > 0 ? '+' : ''}${Math.round(liveCentError)}¢`}
+              </span>
+            </div>
+            {micActive && (
+              <div>
+                <span style={{ fontSize: 9, fontWeight: 800, opacity: 0.6 }}>PTS</span>
+                <span className="tabular" style={{ fontSize: 13, fontWeight: 900, color: 'var(--md-primary)' }}>
+                  {Math.round(liveScore)}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+        <div style={{ padding: mobile ? '2px 6px 2px' : '0 10px 4px' }}>
           <PitchRibbon
             currentTimeMs={currentTimeSec * 1000}
             isPlaying={isPlaying}
@@ -366,10 +520,10 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
             centsTolerance={centsTolerance}
             vocalRangeLowMidi={vocalRangeLow}
             vocalRangeHighMidi={vocalRangeHigh}
-            height={mobile ? 132 : 176}
+            height={mobile ? 116 : 176}
           />
         </div>
-        {lines.length > 0 && (
+        {lines.length > 0 && !mobile && (
           <CueTicker
             lines={lines}
             lyricTimeMs={lyricTimeMs}
@@ -560,10 +714,60 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
         </div>
 
         {/* Controls Row */}
+        {mobile ? (
+          <div className="stage-toolbar-row">
+            <div className="stage-toolbar-group" style={{ flex: 1 }}>
+              <MorphPlayButton isPlaying={isPlaying} onClick={() => { cadenceHaptic('light'); onTogglePlay(); }} size={46} />
+              <div className="connected-group" style={{ padding: 3, gap: 2 }}>
+                {(
+                  [
+                    { id: 'mix', label: 'Mix' },
+                    { id: 'inst', label: 'Inst' },
+                    { id: 'guide', label: 'Guide' },
+                    ...(song.fullAudioPath ? [{ id: 'full', label: 'Full' }] : []),
+                  ] as { id: 'mix' | 'full' | 'inst' | 'guide'; label: string }[]
+                ).map((mode) => (
+                  <button
+                    key={mode.id}
+                    className={`connected-btn ${soloMode === mode.id ? 'active' : ''}`}
+                    style={{ padding: '6px 9px', fontSize: 11 }}
+                    onClick={() => onMixChange(instMix, guideMix, synthMix, mode.id)}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="stage-toolbar-group" style={{ flexShrink: 0 }}>
+              <button
+                className={`btn-icon ${mixOpen || loopRange || transpose !== 0 || Math.abs(speed - 1) > 0.02 ? 'active' : ''}`}
+                style={{ width: 40, height: 40 }}
+                onClick={() => setMixOpen((o) => !o)}
+                title="Mix, Key, Speed & Loop"
+              >
+                <SlidersHorizontal size={17} />
+              </button>
+              <button
+                className={`btn-icon ${recording ? 'active' : ''}`}
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderColor: recording ? '#ff4d6d' : undefined,
+                  background: recording ? 'rgba(255, 77, 109, 0.25)' : undefined,
+                }}
+                onClick={() => { cadenceHaptic('medium'); onToggleRecord(); }}
+                title="Record take"
+              >
+                {recording ? <Square size={14} fill="#ff4d6d" color="#ff4d6d" /> : <Circle size={15} fill="#ff4d6d" color="#ff4d6d" />}
+              </button>
+            </div>
+          </div>
+        ) : (
         <div className="stage-toolbar-row">
           {/* Left: Play + Solo / Mix Group */}
           <div className="stage-toolbar-group">
-            <MorphPlayButton isPlaying={isPlaying} onClick={onTogglePlay} size={mobile ? 48 : 58} />
+            <MorphPlayButton isPlaying={isPlaying} onClick={onTogglePlay} size={58} />
 
             <div className="connected-group">
               {(
@@ -645,8 +849,12 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
             </button>
           </div>
         </div>
+        )}
 
-        {/* Frosted Mix Sliders Popover */}
+        {/* Outside-tap scrim + Frosted Mix / Controls Sheet Popover */}
+        {mixOpen && (
+          <div style={{ position: 'fixed', inset: 0, zIndex: 55 }} onClick={() => setMixOpen(false)} />
+        )}
         <AnimatePresence>
           {mixOpen && (
             <motion.div
@@ -654,18 +862,56 @@ export const PracticeStage: React.FC<PracticeStageProps> = ({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 10, scale: 0.96 }}
               transition={{ type: 'spring', stiffness: 400, damping: 26 }}
-              className="glass-strong mix-popover-grid"
+              className="glass-strong mix-popover-grid stage-controls-sheet"
               style={{
                 position: 'absolute',
-                bottom: 'calc(100% + 12px)',
-                left: 8,
-                width: 'min(640px, calc(100% - 16px))',
+                bottom: 'calc(100% + 10px)',
+                left: 6,
+                right: mobile ? 6 : undefined,
+                width: mobile ? 'auto' : 'min(640px, calc(100% - 16px))',
                 borderRadius: 24,
                 padding: '14px 16px',
                 zIndex: 60,
                 background: 'var(--md-surface-high)',
               }}
             >
+              {mobile && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingBottom: 10, borderBottom: '1px solid var(--md-glass-border)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontSize: 12, fontWeight: 700 }}>Key Transpose</span>
+                    <div className="connected-group" style={{ alignItems: 'center', padding: '2px 4px', gap: 4 }}>
+                      <button className="btn-icon key-step-btn" style={{ width: 32, height: 32, border: 'none' }} onClick={() => onTranspose(-1)}>
+                        <Minus size={14} />
+                      </button>
+                      <span className="tabular" style={{ fontSize: 12.5, fontWeight: 800, minWidth: 48, textAlign: 'center' }}>
+                        Key {transpose > 0 ? `+${transpose}` : transpose}
+                      </span>
+                      <button className="btn-icon key-step-btn" style={{ width: 32, height: 32, border: 'none' }} onClick={() => onTranspose(1)}>
+                        <Plus size={14} />
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontSize: 12, fontWeight: 700 }}>Speed</span>
+                    <div className="connected-group">
+                      {[0.75, 0.85, 1.0].map((r) => (
+                        <button
+                          key={r}
+                          className={`connected-btn tabular ${Math.abs(speed - r) < 0.02 ? 'active' : ''}`}
+                          onClick={() => onSpeed(r)}
+                        >
+                          {r === 1 ? '1×' : `${r}×`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {loopRange && (
+                    <button className="btn-glass active" style={{ width: '100%' }} onClick={onClearLoop}>
+                      <Repeat size={14} /> Clear Phrase Loop
+                    </button>
+                  )}
+                </div>
+              )}
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 700, marginBottom: 6 }}>
                   <span>Instrumental Backing</span>

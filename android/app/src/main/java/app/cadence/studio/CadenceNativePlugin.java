@@ -1,20 +1,31 @@
 package app.cadence.studio;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.util.Base64;
+import android.util.Log;
+import android.view.HapticFeedbackConstants;
+import android.view.WindowManager;
 import androidx.activity.result.ActivityResult;
+import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -34,7 +45,9 @@ import java.util.concurrent.Executors;
 
 @CapacitorPlugin(name = "CadenceNative")
 public class CadenceNativePlugin extends Plugin {
-    private final ExecutorService executor = Executors.newCachedThreadPool();
+    private static final String TAG = "CadenceNative";
+    private final ExecutorService executor = Executors.newFixedThreadPool(4);
+    public static volatile File pendingInstallApk = null;
 
     private String queryDisplayName(Uri uri) {
         String name = "file";
@@ -48,7 +61,17 @@ public class CadenceNativePlugin extends Plugin {
     }
 
     private String safeName(String name) {
-        return name.replaceAll("[^a-zA-Z0-9._-]", "_");
+        return (name == null ? "file" : name).replaceAll("[^a-zA-Z0-9._-]", "_");
+    }
+
+    private long dirSize(File dir) {
+        if (dir == null || !dir.exists()) return 0;
+        if (dir.isFile()) return dir.length();
+        File[] children = dir.listFiles();
+        if (children == null) return 0;
+        long total = 0;
+        for (File c : children) total += dirSize(c);
+        return total;
     }
 
     @PluginMethod
@@ -56,12 +79,117 @@ public class CadenceNativePlugin extends Plugin {
         try {
             PackageInfo info = getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0);
             JSObject ret = new JSObject();
-            ret.put("versionName", info.versionName != null ? info.versionName : "0.1.0");
+            ret.put("versionName", info.versionName != null ? info.versionName : "0.1.1");
             ret.put("versionCode", Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode);
             call.resolve(ret);
         } catch (Exception e) {
-            call.reject("Could not read app version: " + e.getMessage());
+            call.reject("Could not read app version: " + CadenceApp.describeThrowable(e));
         }
+    }
+
+    @PluginMethod
+    public void consumePendingShare(PluginCall call) {
+        JSObject ret = new JSObject();
+        if (MainActivity.pendingShareType != null && MainActivity.pendingShareValue != null) {
+            ret.put("type", MainActivity.pendingShareType);
+            ret.put("value", MainActivity.pendingShareValue);
+            MainActivity.pendingShareType = null;
+            MainActivity.pendingShareValue = null;
+        }
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getStorageBytes(PluginCall call) {
+        executor.execute(() -> {
+            File root = new File(getContext().getFilesDir(), "cadence-data");
+            File cache = getContext().getCacheDir();
+            JSObject ret = new JSObject();
+            ret.put("dataBytes", dirSize(root));
+            ret.put("cacheBytes", dirSize(cache));
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void clearCache(PluginCall call) {
+        executor.execute(() -> {
+            File cache = getContext().getCacheDir();
+            deleteChildren(cache);
+            File imports = new File(getContext().getFilesDir(), "cadence-data/imports");
+            deleteChildren(imports);
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
+        });
+    }
+
+    private void deleteChildren(File dir) {
+        if (dir == null || !dir.exists()) return;
+        File[] list = dir.listFiles();
+        if (list == null) return;
+        for (File f : list) {
+            if (f.isDirectory()) deleteChildren(f);
+            f.delete();
+        }
+    }
+
+    @PluginMethod
+    public void getMicPermissionStatus(PluginCall call) {
+        int res = ContextCompat.checkSelfPermission(getContext(), Manifest.permission.RECORD_AUDIO);
+        JSObject ret = new JSObject();
+        ret.put("granted", res == PackageManager.PERMISSION_GRANTED);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openAppSettings(PluginCall call) {
+        try {
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getContext().getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Could not open settings: " + CadenceApp.describeThrowable(e));
+        }
+    }
+
+    @PluginMethod
+    public void setKeepScreenOn(PluginCall call) {
+        boolean enabled = call.getBoolean("enabled", false);
+        Activity act = getActivity();
+        if (act != null) {
+            act.runOnUiThread(() -> {
+                if (enabled) act.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                else act.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            });
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void haptic(PluginCall call) {
+        String style = call.getString("style", "light");
+        Activity act = getActivity();
+        if (act != null) {
+            act.runOnUiThread(() -> {
+                try {
+                    if ("success".equals(style) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        Vibrator v = (Vibrator) act.getSystemService(Context.VIBRATOR_SERVICE);
+                        if (v != null && v.hasVibrator()) {
+                            v.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK));
+                            return;
+                        }
+                    }
+                    int code = "medium".equals(style)
+                            ? HapticFeedbackConstants.LONG_PRESS
+                            : HapticFeedbackConstants.KEYBOARD_TAP;
+                    act.getWindow().getDecorView().performHapticFeedback(code);
+                } catch (Throwable ignored) {}
+            });
+        }
+        call.resolve();
     }
 
     @PluginMethod
@@ -123,7 +251,6 @@ public class CadenceNativePlugin extends Plugin {
                     return;
                 }
 
-                // Copy audio file into persistent app storage so playback works after restart
                 File importDir = new File(getContext().getFilesDir(), "cadence-data/imports");
                 if (!importDir.exists()) importDir.mkdirs();
                 File dest = new File(importDir, System.currentTimeMillis() + "_" + safeName(name));
@@ -134,8 +261,74 @@ public class CadenceNativePlugin extends Plugin {
                 }
                 ret.put("path", dest.getAbsolutePath());
                 call.resolve(ret);
-            } catch (Exception e) {
-                call.reject("File import failed: " + e.getMessage());
+            } catch (Throwable e) {
+                Log.e(TAG, "File import failed", e);
+                call.reject("File import failed: " + CadenceApp.describeThrowable(e));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void copyContentUriToImport(PluginCall call) {
+        String uriStr = call.getString("uri", "");
+        executor.execute(() -> {
+            try {
+                Uri uri = Uri.parse(uriStr);
+                String name = queryDisplayName(uri);
+                File importDir = new File(getContext().getFilesDir(), "cadence-data/imports");
+                if (!importDir.exists()) importDir.mkdirs();
+                File dest = new File(importDir, System.currentTimeMillis() + "_" + safeName(name));
+                try (InputStream is = getContext().getContentResolver().openInputStream(uri);
+                     FileOutputStream os = new FileOutputStream(dest)) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = is.read(buf)) != -1) os.write(buf, 0, n);
+                }
+                JSObject ret = new JSObject();
+                ret.put("path", dest.getAbsolutePath());
+                ret.put("name", name);
+                call.resolve(ret);
+            } catch (Throwable t) {
+                call.reject("Import shared audio failed: " + CadenceApp.describeThrowable(t));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void moveImportedFile(PluginCall call) {
+        String sourcePath = call.getString("sourcePath", "");
+        String songId = safeName(call.getString("songId", "song"));
+        String role = safeName(call.getString("role", "full"));
+        executor.execute(() -> {
+            try {
+                File src = new File(sourcePath);
+                if (!src.exists()) throw new Exception("Source file not found");
+                String n = src.getName();
+                int dot = n.lastIndexOf('.');
+                String ext = dot >= 0 ? n.substring(dot) : ".mp3";
+                File songDir = new File(getContext().getFilesDir(), "cadence-data/songs/" + songId);
+                if (!songDir.exists()) songDir.mkdirs();
+                File dest = new File(songDir, role + ext);
+                if (src.getAbsolutePath().equals(dest.getAbsolutePath())) {
+                    JSObject ret = new JSObject();
+                    ret.put("path", dest.getAbsolutePath());
+                    call.resolve(ret);
+                    return;
+                }
+                if (dest.exists()) dest.delete();
+                if (!src.renameTo(dest)) {
+                    try (InputStream in = new FileInputStream(src); OutputStream out = new FileOutputStream(dest)) {
+                        byte[] buf = new byte[16384];
+                        int r;
+                        while ((r = in.read(buf)) != -1) out.write(buf, 0, r);
+                    }
+                    src.delete();
+                }
+                JSObject ret = new JSObject();
+                ret.put("path", dest.getAbsolutePath());
+                call.resolve(ret);
+            } catch (Throwable t) {
+                call.reject("Move file failed: " + CadenceApp.describeThrowable(t));
             }
         });
     }
@@ -165,13 +358,28 @@ public class CadenceNativePlugin extends Plugin {
                 ret.put("artist", (artist != null && !artist.trim().isEmpty()) ? artist.trim() : "Unknown Artist");
                 if (album != null && !album.trim().isEmpty()) ret.put("album", album.trim());
                 ret.put("durationSec", durSec);
+
+                // Downscale embedded artwork to max 400px JPEG so library.json stays super lean!
                 byte[] pic = mmr.getEmbeddedPicture();
                 if (pic != null && pic.length > 0) {
-                    ret.put("coverDataUrl", "data:image/jpeg;base64," + Base64.encodeToString(pic, Base64.NO_WRAP));
+                    Bitmap bmp = BitmapFactory.decodeByteArray(pic, 0, pic.length);
+                    if (bmp != null) {
+                        int maxSide = 400;
+                        int w = bmp.getWidth();
+                        int h = bmp.getHeight();
+                        if (w > maxSide || h > maxSide) {
+                            float scale = maxSide / (float) Math.max(w, h);
+                            bmp = Bitmap.createScaledBitmap(bmp, Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)), true);
+                        }
+                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 82, bos);
+                        ret.put("coverDataUrl", "data:image/jpeg;base64," + Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP));
+                    }
                 }
                 call.resolve(ret);
-            } catch (Exception e) {
-                call.reject("Metadata extraction failed: " + e.getMessage());
+            } catch (Throwable e) {
+                Log.w(TAG, "Metadata extraction failed", e);
+                call.reject("Metadata extraction failed: " + CadenceApp.describeThrowable(e));
             } finally {
                 try { mmr.release(); } catch (Exception ignored) {}
             }
@@ -191,7 +399,8 @@ public class CadenceNativePlugin extends Plugin {
                 JSObject out = SwiftF0Runner.extract(getContext(), pcmBytes, instBytes, fmin, fmax);
                 call.resolve(out);
             } catch (Throwable t) {
-                call.reject("SwiftF0 failed: " + t.getMessage());
+                Log.e(TAG, "SwiftF0 failed", t);
+                call.reject("SwiftF0 failed: " + CadenceApp.describeThrowable(t));
             }
         });
     }
@@ -209,7 +418,8 @@ public class CadenceNativePlugin extends Plugin {
             try {
                 call.resolve(YouTubeService.search(getContext(), query.trim(), kind, limit));
             } catch (Throwable t) {
-                call.reject("YouTube search failed: " + t.getMessage());
+                Log.e(TAG, "YouTube search failed", t);
+                call.reject("YouTube search failed: " + CadenceApp.describeThrowable(t));
             }
         });
     }
@@ -219,11 +429,22 @@ public class CadenceNativePlugin extends Plugin {
         String url = call.getString("url", "");
         String songId = call.getString("songId", "song");
         String role = call.getString("role", "full");
+        if (url == null || url.trim().isEmpty()) {
+            call.reject("Empty YouTube URL");
+            return;
+        }
         executor.execute(() -> {
             try {
-                call.resolve(YouTubeService.downloadAudio(getContext(), url, songId, role));
+                call.resolve(YouTubeService.downloadAudio(getContext(), url, songId, role, (pct, stage) -> {
+                    JSObject ev = new JSObject();
+                    ev.put("role", role);
+                    ev.put("pct", pct);
+                    ev.put("stage", stage);
+                    notifyListeners("ytDownloadProgress", ev);
+                }));
             } catch (Throwable t) {
-                call.reject("YouTube download failed: " + t.getMessage());
+                Log.e(TAG, "YouTube download failed", t);
+                call.reject("YouTube download failed: " + CadenceApp.describeThrowable(t));
             }
         });
     }
@@ -237,7 +458,8 @@ public class CadenceNativePlugin extends Plugin {
                 ret.put("status", st);
                 call.resolve(ret);
             } catch (Throwable t) {
-                call.reject("yt-dlp update failed: " + t.getMessage());
+                Log.e(TAG, "yt-dlp update failed", t);
+                call.reject("yt-dlp update failed: " + CadenceApp.describeThrowable(t));
             }
         });
     }
@@ -283,17 +505,34 @@ public class CadenceNativePlugin extends Plugin {
                 ret.put("sizeBytes", dest.length());
                 call.resolve(ret);
             } catch (Throwable t) {
+                Log.e(TAG, "Asset download failed", t);
+                String msg = CadenceApp.describeThrowable(t);
                 JSObject err = new JSObject();
                 err.put("id", id);
                 err.put("state", "error");
                 err.put("receivedBytes", 0);
                 err.put("totalBytes", 0);
                 err.put("pct", 0);
-                err.put("error", t.getMessage());
+                err.put("error", msg);
                 notifyListeners("assetProgress", err);
-                call.reject("Download failed: " + t.getMessage());
+                call.reject("Download failed: " + msg);
             }
         });
+    }
+
+    public static void launchPendingApkInstall(Context ctx) {
+        File apk = pendingInstallApk;
+        if (apk == null || !apk.exists()) return;
+        pendingInstallApk = null;
+        try {
+            Uri apkUri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", apk);
+            Intent install = new Intent(Intent.ACTION_VIEW);
+            install.setDataAndType(apkUri, "application/vnd.android.package-archive");
+            install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(install);
+        } catch (Throwable t) {
+            Log.e(TAG, "launchPendingApkInstall failed", t);
+        }
     }
 
     @PluginMethod
@@ -305,24 +544,30 @@ public class CadenceNativePlugin extends Plugin {
                 File dir = new File(getContext().getCacheDir(), "updates");
                 if (!dir.exists()) dir.mkdirs();
                 File apkFile = new File(dir, fileName);
-                OkHttpDownloader.getInstance().downloadToFile(
-                        url,
-                        apkFile,
-                        null,
-                        false,
-                        (received, total) -> {
-                            JSObject p = new JSObject();
-                            p.put("state", "downloading");
-                            p.put("pct", total > 0 ? Math.min(99, Math.round((received * 100f) / total)) : 0);
-                            notifyListeners("updateProgress", p);
-                        }
-                );
+
+                // Reuse cached APK if already downloaded completely
+                if (!apkFile.exists() || apkFile.length() < 5_000_000) {
+                    OkHttpDownloader.getInstance().downloadToFile(
+                            url,
+                            apkFile,
+                            null,
+                            false,
+                            (received, total) -> {
+                                JSObject p = new JSObject();
+                                p.put("state", "downloading");
+                                p.put("pct", total > 0 ? Math.min(99, Math.round((received * 100f) / total)) : 0);
+                                notifyListeners("updateProgress", p);
+                            }
+                    );
+                }
+
                 JSObject ready = new JSObject();
                 ready.put("state", "ready");
                 ready.put("pct", 100);
                 notifyListeners("updateProgress", ready);
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getContext().getPackageManager().canRequestPackageInstalls()) {
+                    pendingInstallApk = apkFile;
                     Intent perm = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                             Uri.parse("package:" + getContext().getPackageName()));
                     perm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -331,22 +576,76 @@ public class CadenceNativePlugin extends Plugin {
                     return;
                 }
 
-                Uri apkUri = FileProvider.getUriForFile(
-                        getContext(),
-                        getContext().getPackageName() + ".fileprovider",
-                        apkFile
-                );
-                Intent install = new Intent(Intent.ACTION_VIEW);
-                install.setDataAndType(apkUri, "application/vnd.android.package-archive");
-                install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-                getContext().startActivity(install);
+                pendingInstallApk = apkFile;
+                launchPendingApkInstall(getContext());
                 call.resolve();
             } catch (Throwable t) {
+                Log.e(TAG, "APK update failed", t);
+                String msg = CadenceApp.describeThrowable(t);
                 JSObject err = new JSObject();
                 err.put("state", "error");
-                err.put("error", t.getMessage());
+                err.put("error", msg);
                 notifyListeners("updateProgress", err);
-                call.reject("APK update failed: " + t.getMessage());
+                call.reject("APK update failed: " + msg);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void shareFile(PluginCall call) {
+        String sourcePath = call.getString("path", "");
+        String mime = call.getString("mime", "audio/*");
+        String title = call.getString("title", "Share from Cadence");
+        try {
+            File src = new File(sourcePath);
+            if (!src.exists()) {
+                call.reject("File not found");
+                return;
+            }
+            Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", src);
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType(mime);
+            intent.putExtra(Intent.EXTRA_STREAM, uri);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            Intent chooser = Intent.createChooser(intent, title);
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(chooser);
+            call.resolve();
+        } catch (Throwable t) {
+            call.reject("Share failed: " + CadenceApp.describeThrowable(t));
+        }
+    }
+
+    @PluginMethod
+    public void saveTextExport(PluginCall call) {
+        String text = call.getString("content", "");
+        String defaultName = safeName(call.getString("defaultName", "lyrics.lrc"));
+        executor.execute(() -> {
+            try {
+                byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.Downloads.DISPLAY_NAME, defaultName);
+                    values.put(MediaStore.Downloads.MIME_TYPE, "text/plain");
+                    values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Cadence");
+                    Uri uri = getContext().getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (uri == null) throw new Exception("Could not create Downloads entry.");
+                    try (OutputStream out = getContext().getContentResolver().openOutputStream(uri)) {
+                        out.write(bytes);
+                    }
+                } else {
+                    File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Cadence");
+                    if (!dir.exists()) dir.mkdirs();
+                    try (FileOutputStream out = new FileOutputStream(new File(dir, defaultName))) {
+                        out.write(bytes);
+                    }
+                }
+                JSObject ret = new JSObject();
+                ret.put("saved", true);
+                ret.put("name", "Downloads/Cadence/" + defaultName);
+                call.resolve(ret);
+            } catch (Throwable t) {
+                call.reject("Export failed: " + CadenceApp.describeThrowable(t));
             }
         });
     }
@@ -364,7 +663,7 @@ public class CadenceNativePlugin extends Plugin {
             getContext().startActivity(intent);
             call.resolve();
         } catch (Exception e) {
-            call.reject("Could not open link: " + e.getMessage());
+            call.reject("Could not open link: " + CadenceApp.describeThrowable(e));
         }
     }
 
@@ -406,7 +705,8 @@ public class CadenceNativePlugin extends Plugin {
                 ret.put("name", "Downloads/Cadence/" + defaultName);
                 call.resolve(ret);
             } catch (Throwable t) {
-                call.reject("Export failed: " + t.getMessage());
+                Log.e(TAG, "Export failed", t);
+                call.reject("Export failed: " + CadenceApp.describeThrowable(t));
             }
         });
     }

@@ -22,7 +22,12 @@ import { extractMelodyFromAcapella } from './audio/yin';
 import { alignNotesToLyrics } from './audio/alignNotesToLyrics';
 import { applyPaletteToRoot, buildM3EPalette, extractSeedColorFromImage } from './theme/m3eTheme';
 import { getTargetMidiAtTime, signedCentError, uid } from './utils/music';
-import { isAndroidApp } from './platform/cadenceBridge';
+import {
+  cadenceConsumePendingShare,
+  cadenceCopyContentUriToImport,
+  cadenceSetKeepScreenOn,
+  isAndroidApp,
+} from './platform/cadenceBridge';
 
 interface SampleAcc {
   songTimeMs: number;
@@ -47,6 +52,9 @@ export const App: React.FC = () => {
 
   // Modals
   const [showAddModal, setShowAddModal] = useState(false);
+  const [sharedAudioPath, setSharedAudioPath] = useState<string | null>(null);
+  const [sharedSearchQuery, setSharedSearchQuery] = useState<string>('');
+  const [appToast, setAppToast] = useState<string | null>(null);
   const [showAutoSearch, setShowAutoSearch] = useState(false);
   const [lyricsModalSong, setLyricsModalSong] = useState<SongRecord | null>(null);
   const [syncLabSong, setSyncLabSong] = useState<SongRecord | null>(null);
@@ -198,7 +206,7 @@ export const App: React.FC = () => {
         }
         if (activeSong.guideAudioPath) {
           const baseUrl = await window.cadence.files.getMediaUrl(activeSong.guideAudioPath);
-          guide = await audioEngine.decodeFromMediaUrl(`${baseUrl}&v=${audioReloadTick}`);
+          guide = await audioEngine.decodeFromMediaUrl(`${baseUrl}${baseUrl.includes('?') ? '&' : '?'}v=${audioReloadTick}`);
         }
         if (activeSong.fullAudioPath) {
           full = await audioEngine.decodeFromMediaUrl(await window.cadence.files.getMediaUrl(activeSong.fullAudioPath));
@@ -439,6 +447,11 @@ export const App: React.FC = () => {
     setCurrentTimeSec(sec);
   };
 
+  const showToast = useCallback((msg: string) => {
+    setAppToast(msg);
+    window.setTimeout(() => setAppToast((cur) => (cur === msg ? null : cur)), 3800);
+  }, []);
+
   const handleToggleMic = async () => {
     if (!settings) return;
     if (micActive) {
@@ -446,8 +459,14 @@ export const App: React.FC = () => {
       setMicActive(false);
       setRecording(false);
     } else {
-      await audioEngine.startMic(settings.mic);
-      setMicActive(true);
+      try {
+        await audioEngine.startMic(settings.mic);
+        setMicActive(true);
+      } catch (err: any) {
+        setMicActive(false);
+        showToast(err?.message || 'Microphone access denied — allow mic permission in Settings.');
+        throw err;
+      }
     }
   };
 
@@ -560,7 +579,7 @@ export const App: React.FC = () => {
     setUpgradingPitch(true);
     try {
       const gUrl = await window.cadence.files.getMediaUrl(activeSong.guideAudioPath);
-      const gBuf = await audioEngine.decodeFromMediaUrl(`${gUrl}&v=${audioReloadTick}`);
+      const gBuf = await audioEngine.decodeFromMediaUrl(`${gUrl}${gUrl.includes('?') ? '&' : '?'}v=${audioReloadTick}`);
       let instBuf: AudioBuffer | null = null;
       if (activeSong.instAudioPath) {
         const iUrl = await window.cadence.files.getMediaUrl(activeSong.instAudioPath);
@@ -598,7 +617,11 @@ export const App: React.FC = () => {
   const handleToggleRecord = async () => {
     if (!activeSong) return;
     if (!micActive) {
-      await handleToggleMic();
+      try {
+        await handleToggleMic();
+      } catch {
+        return;
+      }
     }
     if (recording) {
       const buf = await audioEngine.stopRecording();
@@ -610,12 +633,15 @@ export const App: React.FC = () => {
           buf
         );
         lastRecordingPathRef.current = savedPath;
+        showToast('Take saved locally!');
       }
     } else {
       const ok = audioEngine.startRecording();
       if (ok) {
         setRecording(true);
         if (!isPlaying) await handleTogglePlay();
+      } else {
+        showToast('Recording is unavailable on this audio setup.');
       }
     }
   };
@@ -626,7 +652,58 @@ export const App: React.FC = () => {
 
   const backdropArt = activeSong?.coverDataUrl || activeSong?.coverUrl;
 
-  // Android hardware back button: close open modals first, then return to stage tab
+  // Android hardware back button, keep-screen-on, headset unplug pause & incoming share intents
+  useEffect(() => {
+    if (!isAndroidApp()) return;
+    cadenceSetKeepScreenOn(
+      isPlaying || (tab === 'stage' && micActive) || (tab === 'warmup' && micActive)
+    );
+  }, [isPlaying, tab, micActive]);
+
+  useEffect(() => {
+    if (!isAndroidApp()) return;
+    const onNoisy = () => {
+      if (audioEngine.getIsPlaying()) {
+        audioEngine.pause();
+        setIsPlaying(false);
+        showToast('Headphones disconnected — playback paused.');
+      }
+    };
+    const handleSharePayload = async (type?: string, value?: string) => {
+      if (!type || !value) return;
+      if (type === 'url') {
+        const urlMatch = value.match(/https?:\/\/\S+/);
+        setSharedSearchQuery(urlMatch ? urlMatch[0] : value.trim());
+        setShowAutoSearch(true);
+      } else if (type === 'audio') {
+        try {
+          const copied = await cadenceCopyContentUriToImport(value);
+          if (copied?.path) {
+            setSharedAudioPath(copied.path);
+            switchTab('library');
+            setShowAddModal(true);
+          }
+        } catch (err: any) {
+          showToast(err?.message || 'Could not import shared audio file.');
+        }
+      }
+    };
+    const onShareEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ type?: string; value?: string }>).detail;
+      cadenceConsumePendingShare().catch(() => {});
+      handleSharePayload(detail?.type, detail?.value);
+    };
+    cadenceConsumePendingShare().then((s) => {
+      if (s?.type && s?.value) handleSharePayload(s.type, s.value);
+    });
+    window.addEventListener('cadence:audio-noisy', onNoisy);
+    window.addEventListener('cadence:share-intent', onShareEvent);
+    return () => {
+      window.removeEventListener('cadence:audio-noisy', onNoisy);
+      window.removeEventListener('cadence:share-intent', onShareEvent);
+    };
+  }, [showToast, switchTab]);
+
   useEffect(() => {
     const onBack = (evt: Event) => {
       if (showAutoSearch) { setShowAutoSearch(false); evt.preventDefault(); return; }
@@ -655,7 +732,7 @@ export const App: React.FC = () => {
         <div className="ambient-aura three" />
       </div>
 
-      <TitleBar activeSongTitle={activeSong?.title} />
+      {!isAndroidApp() && <TitleBar activeSongTitle={activeSong?.title} />}
 
       <div className="workspace-body">
         <SidebarRail
@@ -734,6 +811,7 @@ export const App: React.FC = () => {
               onOpenLyrics={() => activeSong && setLyricsModalSong(activeSong)}
               onOpenSyncLab={() => activeSong && setSyncLabSong(activeSong)}
               onOpenMicWizard={() => setShowMicWizard(true)}
+              onToggleMic={handleToggleMic}
               onOpenReport={async () => {
                 const sess = await buildSessionReport(false);
                 if (sess) setReportSession(sess);
@@ -774,7 +852,12 @@ export const App: React.FC = () => {
                 }}
                 showAddModal={showAddModal}
                 onOpenAddModal={() => setShowAddModal(true)}
-                onCloseAddModal={() => setShowAddModal(false)}
+                onCloseAddModal={() => {
+                  setShowAddModal(false);
+                  setSharedAudioPath(null);
+                }}
+                onOpenAutoSearch={() => setShowAutoSearch(true)}
+                initialAudioPath={sharedAudioPath}
                 pitchEngine={settings.pitchEngine || 'fcpe'}
               />
             </div>
@@ -825,7 +908,11 @@ export const App: React.FC = () => {
 
           {visitedTabs.settings && (
             <div style={{ display: tab === 'settings' ? 'flex' : 'none', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-              <SettingsView settings={settings} onChange={handleUpdateSettings} />
+              <SettingsView
+                settings={settings}
+                onChange={handleUpdateSettings}
+                onOpenGuides={() => switchTab('guides')}
+              />
             </div>
           )}
         </main>
@@ -839,12 +926,16 @@ export const App: React.FC = () => {
             autoRomanize={settings.autoRomanizeJapanese !== false}
             romanizeStyle={settings.romanizeStyle || 'singable'}
             showRomanization={settings.showRomanization !== false}
+            initialQuery={sharedSearchQuery}
             onCreated={async (song) => {
               await handleSaveSong(song);
               setActiveSongId(song.id);
               setTab('stage');
             }}
-            onClose={() => setShowAutoSearch(false)}
+            onClose={() => {
+              setShowAutoSearch(false);
+              setSharedSearchQuery('');
+            }}
           />
         )}
       </AnimatePresence>
@@ -970,6 +1061,33 @@ export const App: React.FC = () => {
               </button>
             </motion.div>
           )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {appToast && (
+          <motion.div
+            initial={{ opacity: 0, y: -14, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -12, scale: 0.96 }}
+            transition={{ type: 'spring', stiffness: 380, damping: 26 }}
+            className="glass-strong"
+            style={{
+              position: 'fixed',
+              top: 'calc(14px + var(--safe-top, env(safe-area-inset-top, 0px)))',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 160,
+              padding: '10px 18px',
+              borderRadius: 999,
+              fontSize: 13,
+              fontWeight: 700,
+              maxWidth: 'calc(100vw - 24px)',
+              textAlign: 'center',
+              pointerEvents: 'none',
+            }}
+          >
+            {appToast}
+          </motion.div>
+        )}
       </AnimatePresence>
     </div>
   );

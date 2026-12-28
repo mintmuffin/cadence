@@ -29,7 +29,7 @@ const CARDS = [
     tips: [
       'UltraStar (.txt) files (from USDB / UltraStar Deluxe communities): plain text containing BPM, gap, exact pitch notes, golden notes, and syllables.',
       'Karaoke MIDI (.kar / .mid) files: Cadence reads the melody track and embedded lyric events directly in pure TypeScript.',
-      'Automatic YIN extraction: once you create an acapella guide via phase inversion, Cadence can convert it into note blocks in ~2 seconds locally.',
+      'Automatic SwiftF0 extraction: once you create an acapella guide via phase inversion, Cadence extracts singing melody notes locally on-device.',
     ],
   },
   {
@@ -42,7 +42,7 @@ const CARDS = [
     body: 'Pitch detection listens to whatever hits your microphone. Keep your room quiet and follow three quick steps:',
     tips: [
       'Always wear wired or low-latency headphones so backing tracks do not bleed into the mic.',
-      'Raise the Noise Gate marker just above your laptop fan or AC idle level in the Mic Sync Wizard.',
+      'Raise the Noise Gate marker just above background room noise (AC, fan, or mic hiss) in the Mic Sync Wizard.',
       'Run the Beep Sync Test if your voice trail looks slightly behind the target bars — Cadence shifts it back automatically.',
     ],
   },

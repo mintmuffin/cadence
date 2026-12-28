@@ -12,10 +12,9 @@ const config: CapacitorConfig = {
     CapacitorHttp: {
       enabled: true,
     },
-    StatusBar: {
+    SystemBars: {
+      insetsHandling: 'native',
       style: 'DARK',
-      backgroundColor: '#0f0d13',
-      overlaysWebView: true,
     },
   },
   android: {

@@ -15,15 +15,23 @@ import {
   Loader2,
   RotateCcw,
   X,
+  BookOpen,
 } from 'lucide-react';
 import { AppSettings, AssetProgressEvent, AssetStatusItem, LyricsProviderId, OptionalAssetId, UpdaterStatus } from '../types';
-import { isAndroidApp } from '../platform/cadenceBridge';
+import {
+  cadenceClearCache,
+  cadenceGetCacheBytes,
+  cadenceGetMicPermission,
+  cadenceOpenAppSettings,
+  isAndroidApp,
+} from '../platform/cadenceBridge';
 import { formatBytes } from '../utils/music';
 import { audioEngine } from '../audio/audioEngine';
 
 interface SettingsViewProps {
   settings: AppSettings;
   onChange: (next: AppSettings) => void;
+  onOpenGuides?: () => void;
 }
 
 const SEED_SWATCHES = ['#a88bff', '#62d9b8', '#ff8fb8', '#68b5ff', '#ffc46b', '#ff7b6b'];
@@ -38,8 +46,12 @@ const PROVIDER_INFO: { id: LyricsProviderId; name: string; desc: string }[] = [
   { id: 'lrclib', name: 'LRCLIB', desc: 'Open, no-key synced LRC & plain lyrics database' },
 ];
 
-export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange }) => {
+export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange, onOpenGuides }) => {
+  const mobile = isAndroidApp();
   const [storage, setStorage] = useState<{ rootDir: string; bytesUsed: number; songCount: number; recordingCount: number } | null>(null);
+  const [cacheBytes, setCacheBytes] = useState(0);
+  const [micGranted, setMicGranted] = useState(true);
+  const [cacheClearedMsg, setCacheClearedMsg] = useState('');
   const [inputs, setInputs] = useState<MediaDeviceInfo[]>([]);
   const [outputs, setOutputs] = useState<MediaDeviceInfo[]>([]);
   const [deviceMsg, setDeviceMsg] = useState('');
@@ -59,6 +71,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange }
 
   useEffect(() => {
     window.cadence.files.getStorageInfo().then(setStorage).catch(() => {});
+    if (mobile) {
+      cadenceGetCacheBytes().then(setCacheBytes).catch(() => {});
+      cadenceGetMicPermission().then(setMicGranted).catch(() => {});
+    }
     window.cadence.assets.list().then(setAssets).catch(() => {});
     window.cadence.updater.getStatus().then(setUpdater).catch(() => {});
     const offAssets = window.cadence.assets.onProgress((evt: AssetProgressEvent) => {
@@ -146,28 +162,69 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange }
         </p>
       </div>
 
+      {/* Guides shortcut on mobile (moved out of bottom bar for 5 crisp tabs!) */}
+      {mobile && onOpenGuides && (
+        <button
+          className="expressive-card interactive"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            textAlign: 'left',
+            cursor: 'pointer',
+            width: '100%',
+          }}
+          onClick={onOpenGuides}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div style={{ width: 40, height: 40, borderRadius: 14, background: 'var(--md-primary-soft)', color: 'var(--md-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <BookOpen size={18} />
+            </div>
+            <div>
+              <div style={{ fontSize: 15, fontWeight: 800 }}>Guides &amp; Vocal Tips</div>
+              <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>Phase inversion, mic sync &amp; karaoke files</div>
+            </div>
+          </div>
+          <span className="chip primary">Open</span>
+        </button>
+      )}
+
       {/* Sound Devices (Input & Output) */}
       <div className="expressive-card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
           <strong style={{ fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Headphones size={18} color="var(--md-primary)" /> Sound Devices (Input &amp; Output)
+            <Headphones size={18} color="var(--md-primary)" /> {mobile ? 'Microphone & Permissions' : 'Sound Devices (Input & Output)'}
           </strong>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {labelsHidden && (
+            {!mobile && labelsHidden && (
               <button className="btn-glass" style={{ padding: '7px 13px', fontSize: 12 }} onClick={unlockDeviceLabels}>
                 <Mic2 size={14} /> Show Device Names
+              </button>
+            )}
+            {mobile && (
+              <button className="btn-glass" style={{ padding: '7px 13px', fontSize: 12 }} onClick={() => cadenceOpenAppSettings()}>
+                {micGranted ? 'App Settings' : 'Grant Mic Access'}
               </button>
             )}
             <button className="btn-glass" style={{ padding: '7px 13px', fontSize: 12 }} onClick={loadDevices} title="Rescan microphones & speakers">
               <RefreshCw size={14} /> Refresh
             </button>
             <button className="btn-tonal" style={{ padding: '7px 14px', fontSize: 12 }} onClick={handleTestOutput} disabled={testingOut}>
-              <Volume2 size={14} /> {testingOut ? 'Playing…' : 'Test Output'}
+              <Volume2 size={14} /> {testingOut ? 'Playing…' : 'Test Sound'}
             </button>
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14 }}>
+        {mobile && (
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span className={`chip ${micGranted ? 'hit' : 'miss'}`}>
+              Microphone Permission: {micGranted ? 'Allowed' : 'Denied — tap Grant Mic Access'}
+            </span>
+          </div>
+        )}
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 14 }}>
           <div>
             <label style={{ fontSize: 12, fontWeight: 700, color: 'var(--md-on-surface-variant)', display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
               <Mic2 size={14} color="var(--pitch-hit)" /> Input Device (Microphone)
@@ -190,6 +247,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange }
             </select>
           </div>
 
+          {!mobile && (
           <div>
             <label style={{ fontSize: 12, fontWeight: 700, color: 'var(--md-on-surface-variant)', display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
               <Headphones size={14} color="var(--md-primary)" /> Output Device (Headphones / Speakers)
@@ -218,6 +276,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange }
                 ))}
             </select>
           </div>
+          )}
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -356,23 +415,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange }
           <div>
             <div style={{ fontSize: 14, fontWeight: 700 }}>Neural Pitch Tracking Engine</div>
             <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
-              FCPE (42 MB) is built for singing voices in dense mixes &amp; harmonies · SwiftF0 (132 KB) is ultra-fast
+              {mobile
+                ? 'On Android, SwiftF0 (132 KB native ONNX Runtime) runs fast & cool offline.'
+                : 'FCPE (42 MB) is built for singing voices in dense mixes & harmonies · SwiftF0 (132 KB) is ultra-fast'}
             </div>
           </div>
-          <div className="connected-group">
-            <button
-              className={`connected-btn ${settings.pitchEngine !== 'swiftf0' ? 'active' : ''}`}
-              onClick={() => onChange({ ...settings, pitchEngine: 'fcpe' })}
-            >
-              FCPE (Studio)
-            </button>
-            <button
-              className={`connected-btn ${settings.pitchEngine === 'swiftf0' ? 'active' : ''}`}
-              onClick={() => onChange({ ...settings, pitchEngine: 'swiftf0' })}
-            >
-              SwiftF0 (Fast)
-            </button>
-          </div>
+          {mobile ? (
+            <span className="chip hit">SwiftF0 AI · Native</span>
+          ) : (
+            <div className="connected-group">
+              <button
+                className={`connected-btn ${settings.pitchEngine !== 'swiftf0' ? 'active' : ''}`}
+                onClick={() => onChange({ ...settings, pitchEngine: 'fcpe' })}
+              >
+                FCPE (Studio)
+              </button>
+              <button
+                className={`connected-btn ${settings.pitchEngine === 'swiftf0' ? 'active' : ''}`}
+                onClick={() => onChange({ ...settings, pitchEngine: 'swiftf0' })}
+              >
+                SwiftF0 (Fast)
+              </button>
+            </div>
+          )}
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
@@ -404,7 +469,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange }
           <div>
             <div style={{ fontSize: 14, fontWeight: 700 }}>Auto-Romanize Japanese Lyrics</div>
             <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
-              Offline morphological analyzer (handles は→wa, へ→e, を→o, kanji &amp; word timing automatically)
+              {mobile
+                ? 'Lightweight offline kana-to-romaji converter (hiragana & katakana).'
+                : 'Offline morphological analyzer (handles は→wa, へ→e, を→o, kanji & word timing automatically)'}
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -478,100 +545,107 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange }
           })}
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12, marginTop: 6 }}>
-          <div>
-            <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--md-on-surface-variant)', display: 'block', marginBottom: 4 }}>
-              BetterLyrics Base URL
-            </label>
-            <input
-              className="m3-input"
-              value={settings.lyricsProviders.betterLyricsUrl}
-              onChange={(e) => updateLp({ betterLyricsUrl: e.target.value })}
-            />
-          </div>
-          <div>
-            <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--md-on-surface-variant)', display: 'block', marginBottom: 4 }}>
-              lrc.red Base URL
-            </label>
-            <input
-              className="m3-input"
-              value={settings.lyricsProviders.lrcRedUrl}
-              onChange={(e) => updateLp({ lrcRedUrl: e.target.value })}
-            />
-          </div>
-          <div>
-            <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--md-on-surface-variant)', display: 'block', marginBottom: 4 }}>
-              Zarz-LRC Base URL
-            </label>
-            <input
-              className="m3-input"
-              value={settings.lyricsProviders.zarzUrl}
-              onChange={(e) => updateLp({ zarzUrl: e.target.value })}
-            />
-          </div>
-        </div>
+        <details open={!mobile}>
+          <summary style={{ cursor: 'pointer', fontSize: 13, fontWeight: 700, color: 'var(--md-on-surface-variant)', padding: '6px 0' }}>
+            Advanced Provider URLs, Tokens &amp; USDB Account
+          </summary>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 12 }}>
+              <div>
+                <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--md-on-surface-variant)', display: 'block', marginBottom: 4 }}>
+                  BetterLyrics Base URL
+                </label>
+                <input
+                  className="m3-input"
+                  value={settings.lyricsProviders.betterLyricsUrl}
+                  onChange={(e) => updateLp({ betterLyricsUrl: e.target.value })}
+                />
+              </div>
+              <div>
+                <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--md-on-surface-variant)', display: 'block', marginBottom: 4 }}>
+                  lrc.red Base URL
+                </label>
+                <input
+                  className="m3-input"
+                  value={settings.lyricsProviders.lrcRedUrl}
+                  onChange={(e) => updateLp({ lrcRedUrl: e.target.value })}
+                />
+              </div>
+              <div>
+                <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--md-on-surface-variant)', display: 'block', marginBottom: 4 }}>
+                  Zarz-LRC Base URL
+                </label>
+                <input
+                  className="m3-input"
+                  value={settings.lyricsProviders.zarzUrl}
+                  onChange={(e) => updateLp({ zarzUrl: e.target.value })}
+                />
+              </div>
+            </div>
 
-        <div className="grid-2-auto">
-          <div>
-            <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--md-on-surface-variant)', display: 'block', marginBottom: 4 }}>
-              Apple Music Bearer Token (optional direct API)
-            </label>
-            <input
-              className="m3-input"
-              type="password"
-              placeholder="Leave blank to use LyricsPlus / Zarz"
-              value={settings.lyricsProviders.appleMusicBearerToken}
-              onChange={(e) => updateLp({ appleMusicBearerToken: e.target.value })}
-            />
+            <div className="grid-2-auto">
+              <div>
+                <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--md-on-surface-variant)', display: 'block', marginBottom: 4 }}>
+                  Apple Music Bearer Token (optional direct API)
+                </label>
+                <input
+                  className="m3-input"
+                  type="password"
+                  placeholder="Leave blank to use LyricsPlus / Zarz"
+                  value={settings.lyricsProviders.appleMusicBearerToken}
+                  onChange={(e) => updateLp({ appleMusicBearerToken: e.target.value })}
+                />
+              </div>
+              <div>
+                <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--md-on-surface-variant)', display: 'block', marginBottom: 4 }}>
+                  Media-User-Token (optional)
+                </label>
+                <input
+                  className="m3-input"
+                  type="password"
+                  placeholder="Optional Apple Music user token"
+                  value={settings.lyricsProviders.appleMusicMediaUserToken}
+                  onChange={(e) => updateLp({ appleMusicMediaUserToken: e.target.value })}
+                />
+              </div>
+              <div className="storefront-field">
+                <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--md-on-surface-variant)', display: 'block', marginBottom: 4 }}>
+                  Storefront
+                </label>
+                <input
+                  className="m3-input"
+                  value={settings.lyricsProviders.appleMusicStorefront}
+                  onChange={(e) => updateLp({ appleMusicStorefront: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="grid-2" style={{ marginTop: 4 }}>
+              <div>
+                <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--md-on-surface-variant)', display: 'block', marginBottom: 4 }}>
+                  USDB Username (optional — UltraStar .txt online search)
+                </label>
+                <input
+                  className="m3-input"
+                  placeholder="Free usdb.animux.de account"
+                  value={settings.usdbUsername || ''}
+                  onChange={(e) => onChange({ ...settings, usdbUsername: e.target.value })}
+                />
+              </div>
+              <div>
+                <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--md-on-surface-variant)', display: 'block', marginBottom: 4 }}>
+                  USDB Password (stored locally only)
+                </label>
+                <input
+                  className="m3-input"
+                  type="password"
+                  placeholder="Optional"
+                  value={settings.usdbPassword || ''}
+                  onChange={(e) => onChange({ ...settings, usdbPassword: e.target.value })}
+                />
+              </div>
+            </div>
           </div>
-          <div>
-            <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--md-on-surface-variant)', display: 'block', marginBottom: 4 }}>
-              Media-User-Token (optional)
-            </label>
-            <input
-              className="m3-input"
-              type="password"
-              placeholder="Optional Apple Music user token"
-              value={settings.lyricsProviders.appleMusicMediaUserToken}
-              onChange={(e) => updateLp({ appleMusicMediaUserToken: e.target.value })}
-            />
-          </div>
-          <div className="storefront-field">
-            <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--md-on-surface-variant)', display: 'block', marginBottom: 4 }}>
-              Storefront
-            </label>
-            <input
-              className="m3-input"
-              value={settings.lyricsProviders.appleMusicStorefront}
-              onChange={(e) => updateLp({ appleMusicStorefront: e.target.value })}
-            />
-          </div>
-        </div>
-        <div className="grid-2" style={{ marginTop: 4 }}>
-          <div>
-            <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--md-on-surface-variant)', display: 'block', marginBottom: 4 }}>
-              USDB Username (optional — UltraStar .txt online search)
-            </label>
-            <input
-              className="m3-input"
-              placeholder="Free usdb.animux.de account"
-              value={settings.usdbUsername || ''}
-              onChange={(e) => onChange({ ...settings, usdbUsername: e.target.value })}
-            />
-          </div>
-          <div>
-            <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--md-on-surface-variant)', display: 'block', marginBottom: 4 }}>
-              USDB Password (stored locally only)
-            </label>
-            <input
-              className="m3-input"
-              type="password"
-              placeholder="Optional"
-              value={settings.usdbPassword || ''}
-              onChange={(e) => onChange({ ...settings, usdbPassword: e.target.value })}
-            />
-          </div>
-        </div>
+        </details>
       </div>
 
       {/* Optional AI Models & Tools */}
@@ -703,7 +777,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange }
               <span className="chip primary tabular">v{updater?.currentVersion || '0.1.0'}</span>
             </strong>
             <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)', marginTop: 4 }}>
-              {updater?.status === 'dev' && 'Auto-updates are active in installed Windows builds (Velopack).'}
+              {updater?.status === 'dev' && (mobile ? 'Updates are delivered as Android APKs via GitHub Releases.' : 'Auto-updates are active in installed Windows builds (Velopack).')}
               {updater?.status === 'idle' && 'Checks GitHub Releases automatically on launch.'}
               {updater?.status === 'checking' && 'Checking GitHub Releases for updates…'}
               {updater?.status === 'up-to-date' && 'You are running the latest release.'}
@@ -737,7 +811,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange }
                 className="btn-primary"
                 onClick={() => window.cadence.updater.applyAndRestart()}
               >
-                <RotateCcw size={14} /> Restart to Update
+                <RotateCcw size={14} /> {mobile ? 'Install Update' : 'Restart to Update'}
               </button>
             )}
           </div>
@@ -763,13 +837,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onChange }
           <strong style={{ fontSize: 15 }}>Local On-Device Storage</strong>
           <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)', marginTop: 4 }}>
             {storage
-              ? `${storage.songCount} song(s) · ${storage.recordingCount} take(s) · ${formatBytes(storage.bytesUsed)} · ${storage.rootDir}`
-              : 'All audio, phase-inverted acapellas, lyrics, and takes stay strictly on your PC.'}
+              ? `${storage.songCount} song(s) · ${storage.recordingCount} take(s) · ${formatBytes(storage.bytesUsed)}${mobile ? ` · Cache ${formatBytes(cacheBytes)}` : ` · ${storage.rootDir}`}`
+              : 'All audio, phase-inverted acapellas, lyrics, and takes stay strictly on this device.'}
           </div>
+          {cacheClearedMsg && <div className="chip hit" style={{ marginTop: 6, fontSize: 11 }}>{cacheClearedMsg}</div>}
         </div>
-        <button className="btn-tonal" onClick={() => window.cadence.files.openStorageFolder()}>
-          <FolderOpen size={16} /> Open Folder
-        </button>
+        {mobile ? (
+          <button
+            className="btn-tonal"
+            onClick={async () => {
+              await cadenceClearCache().catch(() => {});
+              setCacheBytes(0);
+              setCacheClearedMsg('Temp cache & old imports cleared.');
+              window.cadence.files.getStorageInfo().then(setStorage).catch(() => {});
+            }}
+          >
+            <Trash2 size={15} /> Clear Cache
+          </button>
+        ) : (
+          <button className="btn-tonal" onClick={() => window.cadence.files.openStorageFolder()}>
+            <FolderOpen size={16} /> Open Folder
+          </button>
+        )}
       </div>
     </div>
   );

@@ -1,7 +1,6 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
-import { StatusBar, Style } from '@capacitor/status-bar';
 import {
   AppSettings,
   AssetProgressEvent,
@@ -61,8 +60,19 @@ interface CadenceNativePlugin {
   openExternal(opts: { url: string }): Promise<void>;
   saveExportFile(opts: { sourcePath: string; defaultName: string }): Promise<{ saved: boolean; name?: string }>;
   getAppVersion(): Promise<{ versionName: string; versionCode: number }>;
+  consumePendingShare(): Promise<{ type?: 'url' | 'audio'; value?: string }>;
+  getStorageBytes(): Promise<{ dataBytes: number; cacheBytes: number }>;
+  clearCache(): Promise<{ ok: boolean }>;
+  getMicPermissionStatus(): Promise<{ granted: boolean }>;
+  openAppSettings(): Promise<void>;
+  setKeepScreenOn(opts: { enabled: boolean }): Promise<void>;
+  haptic(opts: { style: 'light' | 'medium' | 'success' }): Promise<void>;
+  copyContentUriToImport(opts: { uri: string }): Promise<{ path: string; name: string }>;
+  moveImportedFile(opts: { sourcePath: string; songId: string; role: string }): Promise<{ path: string }>;
+  shareFile(opts: { path: string; mime?: string; title?: string }): Promise<void>;
+  saveTextExport(opts: { content: string; defaultName: string }): Promise<{ saved: boolean; name?: string }>;
   addListener(
-    eventName: 'assetProgress' | 'updateProgress',
+    eventName: 'assetProgress' | 'updateProgress' | 'ytDownloadProgress',
     cb: (data: any) => void
   ): Promise<{ remove: () => Promise<void> }>;
 }
@@ -71,6 +81,71 @@ const CadenceNative = registerPlugin<CadenceNativePlugin>('CadenceNative');
 
 export function isAndroidApp(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+}
+
+export function cadenceHaptic(style: 'light' | 'medium' | 'success' = 'light'): void {
+  if (!isAndroidApp()) return;
+  CadenceNative.haptic({ style }).catch(() => {});
+}
+
+export async function cadenceShareFile(path: string, mime = 'audio/*', title = 'Share from Cadence'): Promise<void> {
+  if (!isAndroidApp()) return;
+  await CadenceNative.shareFile({ path, mime, title });
+}
+
+export async function cadenceSaveTextExport(content: string, defaultName: string): Promise<string | null> {
+  if (!isAndroidApp()) return null;
+  const res = await CadenceNative.saveTextExport({ content, defaultName });
+  return res.saved ? res.name || defaultName : null;
+}
+
+export function cadenceSetKeepScreenOn(enabled: boolean): void {
+  if (!isAndroidApp()) return;
+  CadenceNative.setKeepScreenOn({ enabled }).catch(() => {});
+}
+
+export async function cadenceGetMicPermission(): Promise<boolean> {
+  if (!isAndroidApp()) return true;
+  try {
+    const res = await CadenceNative.getMicPermissionStatus();
+    return Boolean(res?.granted);
+  } catch {
+    return false;
+  }
+}
+
+export async function cadenceOpenAppSettings(): Promise<void> {
+  if (!isAndroidApp()) return;
+  await CadenceNative.openAppSettings().catch(() => {});
+}
+
+export async function cadenceClearCache(): Promise<void> {
+  if (!isAndroidApp()) return;
+  await CadenceNative.clearCache();
+}
+
+export async function cadenceGetCacheBytes(): Promise<number> {
+  if (!isAndroidApp()) return 0;
+  try {
+    const res = await CadenceNative.getStorageBytes();
+    return res?.cacheBytes || 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function cadenceCopyContentUriToImport(uri: string): Promise<{ path: string; name: string } | null> {
+  if (!isAndroidApp()) return null;
+  return CadenceNative.copyContentUriToImport({ uri });
+}
+
+export async function cadenceConsumePendingShare(): Promise<{ type?: 'url' | 'audio'; value?: string }> {
+  if (!isAndroidApp()) return {};
+  try {
+    return (await CadenceNative.consumePendingShare()) || {};
+  } catch {
+    return {};
+  }
 }
 
 function defaultSettings(): AppSettings {
@@ -179,15 +254,11 @@ function createCapacitorCadenceAPI(): CadenceAPI {
     .catch(() => {});
 
   CadenceNative.addListener('assetProgress', (evt: AssetProgressEvent) => {
-    if (evt.id === 'fcpe') {
-      assetStatuses.fcpe = {
-        installed: evt.state === 'done' ? true : assetStatuses.fcpe?.installed || false,
-        downloading: evt.state === 'downloading' || evt.state === 'verifying',
-        pct: evt.pct,
-        error: evt.error,
-      };
-    }
     assetListeners.forEach((fn) => fn(evt));
+  }).catch(() => {});
+
+  CadenceNative.addListener('ytDownloadProgress', (data: { role?: string; pct?: number; stage?: string }) => {
+    window.dispatchEvent(new CustomEvent('cadence:yt-progress', { detail: data }));
   }).catch(() => {});
 
   CadenceNative.addListener('updateProgress', (data: { pct?: number; state?: string; error?: string }) => {
@@ -264,8 +335,6 @@ function createCapacitorCadenceAPI(): CadenceAPI {
   };
 
   const buildAssetList = async (): Promise<AssetStatusItem[]> => {
-    const fcpeInstalled = await checkFcpeInstalled();
-    const fcpeSt = assetStatuses.fcpe;
     return [
       {
         id: 'swiftf0',
@@ -284,7 +353,7 @@ function createCapacitorCadenceAPI(): CadenceAPI {
       },
       {
         id: 'ytdlp',
-        label: 'NewPipeExtractor + yt-dlp Fallback',
+        label: 'YouTube Engine (NewPipe + yt-dlp)',
         description: 'Built into Android APK. Fast native NewPipe search/download with automatic yt-dlp fallback.',
         requiredFor: 'Auto Search & YouTube audio imports',
         installed: true,
@@ -296,21 +365,6 @@ function createCapacitorCadenceAPI(): CadenceAPI {
         receivedBytes: 0,
         totalBytes: 0,
         pct: 100,
-      },
-      {
-        id: 'fcpe',
-        label: 'FCPE Pitch Model (Heavy — Optional)',
-        description: 'Studio pitch model (41.6 MB). Slower on phones; only recommended on flagship devices.',
-        requiredFor: 'Optional desktop-grade pitch extraction',
-        installed: fcpeInstalled,
-        source: fcpeInstalled ? 'user' : 'missing',
-        sizeBytes: 43612026,
-        removable: fcpeInstalled,
-        downloading: fcpeSt.downloading,
-        receivedBytes: 0,
-        totalBytes: 43612026,
-        pct: fcpeSt.pct,
-        error: fcpeSt.error,
       },
     ];
   };
@@ -406,7 +460,10 @@ function createCapacitorCadenceAPI(): CadenceAPI {
         });
         return written.uri.replace(/^file:\/\//, '');
       },
-      importAudioToLibrary: async (_songId, sourcePath) => sourcePath,
+      importAudioToLibrary: async (songId, sourcePath, role) => {
+        const res = await CadenceNative.moveImportedFile({ sourcePath, songId, role });
+        return res.path;
+      },
       extractMetadata: async (filePath) => {
         try {
           return await CadenceNative.extractMetadata({ path: filePath });
@@ -417,10 +474,13 @@ function createCapacitorCadenceAPI(): CadenceAPI {
       },
       getMediaUrl: toMediaUrl,
       getStorageInfo: async () => {
-        const db = await loadDb();
+        const [db, sizes] = await Promise.all([
+          loadDb(),
+          CadenceNative.getStorageBytes().catch(() => ({ dataBytes: 0, cacheBytes: 0 })),
+        ]);
         return {
-          rootDir: 'Android App Storage (cadence-data)',
-          bytesUsed: 0,
+          rootDir: 'On-Device App Storage',
+          bytesUsed: sizes.dataBytes || 0,
           songCount: db.songs.length,
           recordingCount: db.sessions.filter((s) => Boolean(s.recordingPath)).length,
         };
@@ -453,6 +513,11 @@ function createCapacitorCadenceAPI(): CadenceAPI {
         db.sessions = db.sessions.filter((s) => s.songId !== songId);
         await Filesystem.rmdir({
           path: `${SONGS_DIR}/${safeName(songId)}`,
+          directory: Directory.Data,
+          recursive: true,
+        }).catch(() => {});
+        await Filesystem.rmdir({
+          path: `${REC_DIR}/${safeName(songId)}`,
           directory: Directory.Data,
           recursive: true,
         }).catch(() => {});
@@ -505,11 +570,11 @@ function createCapacitorCadenceAPI(): CadenceAPI {
         const pcmBase64 = bytesToBase64(new Uint8Array(mono16kBuffer));
         const instBase64 = inst16kBuffer ? bytesToBase64(new Uint8Array(inst16kBuffer)) : undefined;
         const res = await CadenceNative.extractSwiftF0({ pcmBase64, instBase64, fmin, fmax });
-        return { pitch: res.pitch, notes: res.notes, engine: 'fcpe' };
+        return { pitch: res.pitch, notes: res.notes, engine: 'swiftf0' };
       },
       getModelsStatus: async () => ({
         swiftf0: true,
-        fcpe: await checkFcpeInstalled(),
+        fcpe: false,
         mdx: false,
       }),
     },
@@ -541,6 +606,8 @@ function createCapacitorCadenceAPI(): CadenceAPI {
         const term = [canonical.artist, canonical.title].filter(Boolean).join(' ').trim() || query.trim();
         const isUrl = /^https?:\/\/(www\.|music\.)?(youtube\.com|youtu\.be)\//i.test(query.trim());
 
+        let fullErr: string | null = null;
+        let instErr: string | null = null;
         const [fullRes, instRes, karaokeRes] = await Promise.all([
           isUrl
             ? Promise.resolve({
@@ -556,18 +623,24 @@ function createCapacitorCadenceAPI(): CadenceAPI {
                   },
                 ],
               })
-            : CadenceNative.searchYouTube({ query: `${term} official audio`, kind: 'full', limit: 6 }).catch(() => ({
-                candidates: [] as YtCandidate[],
-              })),
+            : CadenceNative.searchYouTube({ query: `${term} official audio`, kind: 'full', limit: 6 }).catch((err: any) => {
+                fullErr = String(err?.message || err);
+                return { candidates: [] as YtCandidate[] };
+              }),
           isUrl
             ? Promise.resolve({ candidates: [] as YtCandidate[] })
-            : CadenceNative.searchYouTube({ query: `${term} official instrumental`, kind: 'inst', limit: 6 }).catch(() => ({
-                candidates: [] as YtCandidate[],
-              })),
+            : CadenceNative.searchYouTube({ query: `${term} official instrumental`, kind: 'inst', limit: 6 }).catch((err: any) => {
+                instErr = String(err?.message || err);
+                return { candidates: [] as YtCandidate[] };
+              }),
           searchOnlineKaraokeFiles(canonical.title, canonical.artist, db.settings.usdbUsername || '', db.settings.usdbPassword || '').catch(
             () => ({ hits: [], usdbConfigured: false, usdbError: undefined })
           ),
         ]);
+
+        if (!isUrl && fullRes.candidates.length === 0 && instRes.candidates.length === 0 && (fullErr || instErr)) {
+          throw new Error(fullErr || instErr || 'YouTube search failed.');
+        }
 
         return {
           query,
@@ -676,8 +749,7 @@ function createCapacitorCadenceAPI(): CadenceAPI {
     },
   };
 
-  // Setup Android system chrome & hardware back button
-  StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
+  // Setup Android hardware back button (system bars & insets handled natively by SystemBars + MainActivity)
   CapApp.addListener('backButton', ({ canGoBack }) => {
     const handled = !window.dispatchEvent(new CustomEvent('cadence:android-back', { cancelable: true }));
     if (!handled && !canGoBack) {

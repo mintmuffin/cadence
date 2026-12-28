@@ -4,6 +4,7 @@ import { Volume2, Mic2, CheckCircle2, Sparkles, ArrowRight } from 'lucide-react'
 import { audioEngine } from '../audio/audioEngine';
 import { midiToNoteName, signedCentError } from '../utils/music';
 import { ShapeBadge } from './ExpressiveShapes';
+import { cadenceHaptic, cadenceOpenAppSettings, isAndroidApp } from '../platform/cadenceBridge';
 
 interface WarmupViewProps {
   micActive: boolean;
@@ -16,7 +17,11 @@ interface WarmupViewProps {
   onSaveRange: (lowMidi: number, highMidi: number) => void;
 }
 
-const DRILL_NOTES = [55, 57, 59, 60, 62, 64, 65, 67, 69, 71, 72];
+const RANGE_PRESETS: Record<'low' | 'mid' | 'high', number[]> = {
+  low: [48, 50, 52, 53, 55, 57, 59, 60],
+  mid: [55, 57, 59, 60, 62, 64, 65, 67, 69, 71, 72],
+  high: [62, 64, 65, 67, 69, 71, 72, 74, 76],
+};
 
 export const WarmupView: React.FC<WarmupViewProps> = ({
   micActive,
@@ -28,12 +33,33 @@ export const WarmupView: React.FC<WarmupViewProps> = ({
   onToggleMic,
   onSaveRange,
 }) => {
+  const [rangePreset, setRangePreset] = useState<'low' | 'mid' | 'high' | 'mine'>('mid');
+  const [micError, setMicError] = useState('');
   const [targetMidi, setTargetMidi] = useState(60); // C4
   const [heldMs, setHeldMs] = useState(0);
   const [streak, setStreak] = useState(0);
   const [rangeMode, setRangeMode] = useState<'idle' | 'low' | 'high'>('idle');
   const [capLow, setCapLow] = useState<number | null>(vocalRangeLow ?? null);
   const [capHigh, setCapHigh] = useState<number | null>(vocalRangeHigh ?? null);
+
+  const mobile = isAndroidApp();
+  const drillNotes = (() => {
+    if (rangePreset === 'mine' && vocalRangeLow && vocalRangeHigh && vocalRangeHigh > vocalRangeLow) {
+      const arr: number[] = [];
+      for (let n = vocalRangeLow; n <= vocalRangeHigh; n++) arr.push(n);
+      return arr;
+    }
+    return RANGE_PRESETS[rangePreset === 'mine' ? 'mid' : rangePreset];
+  })();
+
+  const safeToggleMic = async () => {
+    setMicError('');
+    try {
+      await onToggleMic();
+    } catch (e: any) {
+      setMicError(e?.message || 'Microphone permission denied — allow mic access to use drills.');
+    }
+  };
 
   const err = liveMidi > 0 && liveConfidence > 0.65 ? signedCentError(liveMidi, targetMidi, octaveFold) : null;
   const inTune = err !== null && Math.abs(err) <= 35;
@@ -46,9 +72,10 @@ export const WarmupView: React.FC<WarmupViewProps> = ({
         setHeldMs((prev) => {
           const next = prev + 60;
           if (next >= 900) {
+            cadenceHaptic('success');
             setStreak((s) => s + 1);
-            const idx = Math.floor(Math.random() * DRILL_NOTES.length);
-            const nextNote = DRILL_NOTES[idx];
+            const idx = Math.floor(Math.random() * drillNotes.length);
+            const nextNote = drillNotes[idx];
             setTargetMidi(nextNote);
             audioEngine.playReferenceTone(nextNote, 700);
             return 0;
@@ -60,7 +87,7 @@ export const WarmupView: React.FC<WarmupViewProps> = ({
       }
     }, 60);
     return () => window.clearInterval(id);
-  }, [micActive, inTune, rangeMode]);
+  }, [micActive, inTune, rangeMode, drillNotes]);
 
   // Vocal Range capture
   useEffect(() => {
@@ -78,24 +105,51 @@ export const WarmupView: React.FC<WarmupViewProps> = ({
 
   return (
     <div className="scroll-area" style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 14 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <span className="chip primary" style={{ marginBottom: 10 }}>
-            <Sparkles size={12} /> Daily Vocal Drills
-          </span>
+          {!mobile && (
+            <span className="chip primary" style={{ marginBottom: 10 }}>
+              <Sparkles size={12} /> Daily Vocal Drills
+            </span>
+          )}
           <h1 style={{ margin: 0, fontSize: 34, fontWeight: 800, letterSpacing: '-0.03em' }}>
-            Warmup & Range Finder
+            Warmup &amp; Range Finder
           </h1>
-          <p style={{ margin: '6px 0 0', fontSize: 15, color: 'var(--md-on-surface-variant)' }}>
-            Dial in your ear before singing — lock onto a tone for 1 second to advance!
+          <p style={{ margin: '4px 0 0', fontSize: 13.5, color: 'var(--md-on-surface-variant)' }}>
+            Lock onto a tone for 1 second to advance!
           </p>
         </div>
 
-        <button className={micActive ? 'btn-tonal' : 'btn-primary'} onClick={() => onToggleMic()}>
+        <button className={micActive ? 'btn-tonal' : 'btn-primary'} onClick={safeToggleMic}>
           <Mic2 size={17} />
-          {micActive ? 'Mic Listening' : 'Enable Mic for Drills'}
+          {micActive ? 'Mic Listening' : 'Enable Mic'}
         </button>
       </div>
+
+      {micError && (
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: 16,
+            background: 'rgba(255,123,148,0.14)',
+            border: '1px solid rgba(255,123,148,0.35)',
+            color: 'var(--pitch-miss)',
+            fontSize: 12.5,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            flexWrap: 'wrap',
+          }}
+        >
+          <span>{micError}</span>
+          {mobile && (
+            <button className="btn-glass" style={{ padding: '5px 12px', fontSize: 11.5 }} onClick={() => cadenceOpenAppSettings()}>
+              Open Settings
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="warmup-grid">
         {/* Pitch Match Trainer */}
@@ -103,6 +157,32 @@ export const WarmupView: React.FC<WarmupViewProps> = ({
           <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <strong style={{ fontSize: 16 }}>Pitch-Match Trainer</strong>
             <span className="chip hit tabular">Streak: {streak}</span>
+          </div>
+
+          <div className="connected-group" style={{ maxWidth: '100%' }}>
+            {(
+              [
+                { id: 'low', label: 'Low' },
+                { id: 'mid', label: 'Mid' },
+                { id: 'high', label: 'High' },
+                ...(vocalRangeLow && vocalRangeHigh ? [{ id: 'mine', label: 'My Range' }] : []),
+              ] as { id: 'low' | 'mid' | 'high' | 'mine'; label: string }[]
+            ).map((p) => (
+              <button
+                key={p.id}
+                className={`connected-btn ${rangePreset === p.id ? 'active' : ''}`}
+                onClick={() => {
+                  setRangePreset(p.id);
+                  const list = p.id === 'mine' && vocalRangeLow && vocalRangeHigh
+                    ? [Math.round((vocalRangeLow + vocalRangeHigh) / 2)]
+                    : RANGE_PRESETS[p.id === 'mine' ? 'mid' : p.id];
+                  const first = list[Math.floor(list.length / 2)];
+                  setTargetMidi(first);
+                }}
+              >
+                {p.label}
+              </button>
+            ))}
           </div>
 
           <div className="warmup-match-row">
@@ -165,7 +245,7 @@ export const WarmupView: React.FC<WarmupViewProps> = ({
             <button
               className="btn-glass"
               onClick={() => {
-                const next = DRILL_NOTES[Math.floor(Math.random() * DRILL_NOTES.length)];
+                const next = drillNotes[Math.floor(Math.random() * drillNotes.length)];
                 setTargetMidi(next);
                 setHeldMs(0);
                 audioEngine.playReferenceTone(next, 750);
@@ -195,7 +275,9 @@ export const WarmupView: React.FC<WarmupViewProps> = ({
                 className={rangeMode === 'low' ? 'btn-primary' : 'btn-glass'}
                 style={{ width: '100%', padding: '8px 12px', fontSize: 12 }}
                 onClick={async () => {
-                  if (!micActive) await onToggleMic();
+                  if (!micActive) {
+                    await safeToggleMic();
+                  }
                   if (rangeMode === 'low') {
                     setRangeMode('idle');
                   } else {
@@ -217,7 +299,9 @@ export const WarmupView: React.FC<WarmupViewProps> = ({
                 className={rangeMode === 'high' ? 'btn-primary' : 'btn-glass'}
                 style={{ width: '100%', padding: '8px 12px', fontSize: 12 }}
                 onClick={async () => {
-                  if (!micActive) await onToggleMic();
+                  if (!micActive) {
+                    await safeToggleMic();
+                  }
                   if (rangeMode === 'high') {
                     setRangeMode('idle');
                   } else {
